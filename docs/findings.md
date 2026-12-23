@@ -573,6 +573,9 @@ The rest of this section is how it was found before that, kept for its measureme
 - **Sound effects**, compared with video B: Azuki's cry slot 57 (0.64, next 0.29), Raita's cry 52 (0.52, next 0.29), a
   hit 36 (0.31-0.33), a swing 35 (0.43-0.46). Nothing was found at jumps, so the port's jumps are silent. The explosion
   (49) is only the closest of those tried; the charge shot (37) and the pickup's sample (33) are guesses.
+- **Clicks**: the port once changed the loudness of a voice in jumps, 60 times a second, and cut a voice off when another took its place. Both
+  clicked. Now loudness changes over 5 ms (ours; the console does it otherwise). In the remix of song 0, sudden spikes away from any
+  note's start fell from 61 to 14.
 - **Tuning**: a note number is a MIDI note. Each instrument's own pitch was first measured from its wave length, then fitted to about 0.1 semitone. The port's songs
   0 and 3 correlate with the video at the right place (0.29, 0.24) and not elsewhere (about 0.06).
 

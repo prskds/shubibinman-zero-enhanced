@@ -53,7 +53,7 @@ beginning of the area you were in, with your score, life and credits. Saved game
 
 With two players, the gamepad connected last belongs to the second player.
 
-M turns the sound off and on, H the HD graphics. T switches the talks between English and Japanese. Esc opens the menu.
+M turns the sound off and on, H the HD graphics. R switches between the remixed music and the console's own sound. T switches the talks between English and Japanese. Esc opens the menu.
 The game starts full screen; F11 or Alt+Enter switches to a window and back, and `py run.py --window` starts in one.
 In a talk, jump or attack hurries the text along.
 
@@ -97,4 +97,12 @@ The two patches are in `hd/`. Without them, the game shows the original pictures
 - `py run.py export` saves the graphics to `extracted/`
 - `py tests/test_core.py` runs the tests
 
-Songs are made from the ROM the first time they are needed, which takes a few seconds, and kept in `extracted/sound/`.
+## Sound
+
+The music is a remix by default: the same notes and the same recordings from your ROM, but without the console's muffling, with drums,
+bass and melodies treated separately, wider and with more room. The sound effects are clearer too. R switches to the console's
+own sound and back. `remix.py` makes the remix.
+
+Songs are made from the ROM the first time they are needed, which takes a few seconds, and kept in `extracted/sound/`. The
+remixes are made in the background after that, one after another, and each takes over as soon as it is ready. All of them together
+take several minutes the first time and about 330 MB.

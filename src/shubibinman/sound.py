@@ -44,9 +44,12 @@ STEPS = (0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128,
 GRAIN = 32  # samples that share one step of loudness
 ECHO_DELAY, ECHO, ECHO_AGAIN = 1536, 32 / 82, 0.25  # samples, first repeat against the sound itself, and each one after it
 LONGEST = 8 * RATE
+SECONDS = 1 / 60.0988  # one frame of the game
+REST = 30
+EASE = 160  # samples over which a voice changes its loudness; the console jumps, and clicks
 LOUDNESS = 0.55
 GAIN = 2.0  # from the console's level to ours
-VERSION = 5  # raise this when songs should be made again
+VERSION = 6  # raise this when songs should be made again
 
 # number in the ROM's table, by what happens
 EFFECTS = {
@@ -423,7 +426,7 @@ def envelope(attack: int, sustain: int, count: int) -> list[float]:
     return out
 
 
-def sound_of(bank: Bank, instrument: Instrument, note: int, bends, count: int) -> list[float]:
+def sound_of(bank: Bank, instrument: Instrument, note: int, bends, count: int, play=play_sample) -> list[float]:
     """A note without its ending, for up to `count` samples. bends: (our sample, speed)."""
     frame = FRAME * RATE
     first = bends[0][1]
@@ -448,9 +451,11 @@ def sound_of(bank: Bank, instrument: Instrument, note: int, bends, count: int) -
     if instrument.slot == NOISE:
         out = noise(note, count)
     else:
-        out = play_sample(bank.samples[instrument.slot], first, count, points)
+        out = play(bank.samples[instrument.slot], first, count, points)
     for i, level in enumerate(shape):
-        out[i * GRAIN : (i + 1) * GRAIN] = [value * level for value in out[i * GRAIN : (i + 1) * GRAIN]]
+        before = shape[i - 1] if i else level
+        steps = enumerate(out[i * GRAIN : (i + 1) * GRAIN])
+        out[i * GRAIN : (i + 1) * GRAIN] = [value * (before + (level - before) * k / GRAIN) for k, value in steps]
     return out
 
 
@@ -466,6 +471,15 @@ def _echo(side: list[float], loop: int) -> list[float]:
     return out
 
 
+def joined(side: list[float], loop: int) -> list[float]:
+    """What rings on at the place the song repeats from comes from the beginning and from the end: both lead into it."""
+    count = min(2 * EASE, loop) if loop < len(side) else 0
+    for i in range(count):
+        first, last, part = side[loop - count + i], side[i - count], (i + 1) / count
+        side[loop - count + i], side[i - count] = first + last * part, last + first * part
+    return side
+
+
 def tick_seconds(tempo: int) -> float:
     return TIMER * 60 // (tempo * TICKS) / TIMER
 
@@ -479,6 +493,12 @@ def _pcm(sides) -> bytes:
 
 def render(data: bytes, number: int) -> tuple[bytes, int]:
     """The song once through, as 16-bit stereo, and the byte it repeats from."""
+    sides, loop = render_sides(data, number)
+    return _pcm(sides), loop * 4
+
+
+def render_sides(data: bytes, number: int, play=play_sample, wanted=lambda voice: True) -> tuple[list[list[float]], int]:
+    """Left and right, and the sample it repeats from. Only the voices that are `wanted`."""
     song = Song(data, number)
     per_tick = tick_seconds(song.tempo) * RATE
     total, loop = int(song.end * per_tick), int(song.loop * per_tick)
@@ -487,7 +507,7 @@ def render(data: bytes, number: int) -> tuple[bytes, int]:
     sides = [0.0] * total, [0.0] * total
     known: dict = {}
     frame = FRAME * RATE
-    for voice in song.voices:
+    for voice in filter(wanted, song.voices):
         begin = int(voice.start * per_tick)
         ended = int((voice.ended if voice.ended is not None else song.end + song.AFTER) * per_tick) - begin
         ringing = LONGEST if voice.rings else ended + int(16 * frame)
@@ -502,7 +522,7 @@ def render(data: bytes, number: int) -> tuple[bytes, int]:
         noted = voice.note if voice.instrument.slot == NOISE else 0
         key = voice.instrument, noted, bends, count
         if key not in known:
-            known[key] = sound_of(song.bank, voice.instrument, noted, bends, count)
+            known[key] = sound_of(song.bank, voice.instrument, noted, bends, count, play)
         sound = known[key]
         # its loudness changes with a tied note, and falls once it has ended
         levels = [(int(when * per_tick) - begin, both) for when, _, both in voice.changes]
@@ -511,10 +531,18 @@ def render(data: bytes, number: int) -> tuple[bytes, int]:
         while now < count and softer > 0.001 and not voice.rings:
             levels.append((int(now), (last[0] * softer, last[1] * softer)))
             softer, now = softer * FALL, now + frame
+        sound = sound[:count]
+        for k in range(min(len(sound), EASE)):  # nothing is cut off in the middle of a wave: that clicks
+            sound[-1 - k] *= k / EASE
+        now_at = levels[0][1]
         for (start, both), stop in zip(levels, [at for at, _ in levels[1:]] + [count]):
-            for side, loud in zip(sides, both):
-                level = loud * 127 / 256 / 128
+            before, now_at = now_at, both
+            for side, loud, old in zip(sides, both, before):
+                level, old = loud * 127 / 256 / 128, old * 127 / 256 / 128
                 part = [value * level for value in sound[start:stop]]
+                if old != level:
+                    for k in range(min(EASE, len(part))):
+                        part[k] = sound[start + k] * (old + (level - old) * k / EASE)
                 at = begin + start
                 fits = part[: max(0, total - at)]
                 side[at : at + len(fits)] = map(add, side[at : at + len(fits)], fits)
@@ -522,10 +550,10 @@ def render(data: bytes, number: int) -> tuple[bytes, int]:
                 at = loop + max(0, at - total)
                 rest = rest[: max(0, total - at)]
                 side[at : at + len(rest)] = map(add, side[at : at + len(rest)], rest)
-    return _pcm([_echo(side, loop) for side in sides]), loop * 4
+    return [joined(_echo(side, loop), loop) for side in sides], loop
 
 
-def render_effect(bank: Bank, number: int) -> bytes:
+def render_effect(bank: Bank, number: int, play=play_sample) -> bytes:
     """A sound effect: one or two tracks that go by the frame, without echo."""
     memory = bank.memory
     body = _word(memory, EFFECTS_AT + number * 2)
@@ -542,7 +570,7 @@ def render_effect(bank: Bank, number: int) -> bytes:
         for (when, note, gate, velocity, bend, pan, name), after in zip(notes, [n[0] for n in notes[1:]] + [10**6]):
             instrument = bank.instrument(name, note)
             begin, count = int(when * FRAME * RATE), int(min(gate, after - when) * FRAME * RATE)
-            voice = sound_of(bank, instrument, note, ((0, bank.speed(instrument, note, bend)),), count)
+            voice = sound_of(bank, instrument, note, ((0, bank.speed(instrument, note, bend)),), count, play)
             fade = min(len(voice), RATE // 125)  # the chip lets go within 8 ms
             for k in range(fade):
                 voice[-1 - k] *= k / fade
@@ -562,27 +590,41 @@ def save_song(data: bytes, number: int, folder: Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     sound, loop = render(data, number)
     path = song_file(folder, number)
+    path.with_suffix(".loop").write_text(str(loop))
+    save_wave(path, sound)
+    return path
+
+
+def save_wave(path: Path, sound: bytes) -> None:
+    """There is never half a file under its name."""
     temporary = path.with_suffix(".part")
     with wave.open(str(temporary), "wb") as file:
         file.setnchannels(2)
         file.setsampwidth(2)
         file.setframerate(RATE)
         file.writeframes(sound)
-    path.with_suffix(".loop").write_text(str(loop))
     temporary.replace(path)
-    return path
 
 
 class Player:
-    """Plays what a scene asks for. Songs are made once, in another process, and kept in `folder`."""
+    """Plays what a scene asks for. Songs are made once, in another process, and kept in `folder`.
+
+    `remixed` is ours, the other is the console's sound. A remix takes longer to make: until it is there the plain song plays.
+    """
 
     def __init__(self, rom, folder: Path) -> None:
         import pygame
 
+        from .remix import play_clear, remix_file
+
         self.pygame, self.rom_path, self.folder = pygame, rom.path, folder
-        self.on, self.song, self.maker, self.muted = False, None, None, False
+        self.on, self.song, self.maker, self.muted, self.remixed = False, None, None, False, True
         self.repeat = None
-        self.failed: set[int] = set()
+        self.playing: Path | None = None
+        self.place = 0.0  # seconds into the song
+        self.failed: set[Path] = set()
+        self.rest = 0  # frames until it looks again for something to make
+        self.remix_file, self.play_clear = remix_file, play_clear
         try:
             pygame.mixer.init(RATE, -16, 2, 512)
         except pygame.error:
@@ -590,21 +632,28 @@ class Player:
         self.on = True
         pygame.mixer.set_reserved(1)
         self.music = pygame.mixer.Channel(0)
+        self.songs = len(song_places(rom.data))
         self.bank = Bank(rom.data)
         self.effects: dict = {}
         for number in EFFECTS.values():
-            self._effect(number)
+            for remixed in (True, False):
+                self._effect(number, remixed)
 
-    def _effect(self, number: int):
-        if number not in self.effects:
-            self.effects[number] = self.pygame.mixer.Sound(buffer=render_effect(self.bank, number))
-            self.effects[number].set_volume(LOUDNESS)
-        return self.effects[number]
+    def _effect(self, number: int, remixed: bool):
+        if (number, remixed) not in self.effects:
+            sound = render_effect(self.bank, number, self.play_clear if remixed else play_sample)
+            self.effects[number, remixed] = self.pygame.mixer.Sound(buffer=sound)
+            self.effects[number, remixed].set_volume(LOUDNESS)
+        return self.effects[number, remixed]
 
     def mute(self) -> None:
         self.muted = not self.muted
         if self.on:
             self.music.set_volume(0 if self.muted else LOUDNESS)
+
+    def switch(self) -> None:
+        """Between the remix and the console's sound; the song goes on where it is."""
+        self.remixed = not self.remixed
 
     def update(self, song: int | None, sounds: list) -> None:
         """Call once per game frame. The sounds go by name or by their number in the ROM."""
@@ -612,46 +661,78 @@ class Player:
             return
         for name in set(sounds):
             if not self.muted:
-                self._effect(EFFECTS.get(name, name)).play()
+                self._effect(EFFECTS.get(name, name), self.remixed).play()
         if song != self.song:
-            self.song, self.repeat = song, None
+            self.song, self.repeat, self.playing, self.place = song, None, None, 0.0
             self.music.stop()
-        if song is None:
-            return
-        if self.repeat is None:
-            if song_file(self.folder, song).exists():
-                self._start(song)
-            else:
-                self._make(song)
-        elif self.repeat and self.music.get_queue() is None:
-            self.music.queue(self.repeat)
+        if song is not None:
+            if self.playing:
+                self.place += SECONDS
+            wanted = [song_file(self.folder, song)]
+            if self.remixed:
+                wanted.insert(0, self.remix_file(self.folder, song))
+            best = self.playing if self.playing == wanted[0] else next((path for path in wanted if path.exists()), None)
+            if best and best != self.playing:
+                self._start(best)
+            elif self.repeat and self.music.get_queue() is None:
+                self.music.queue(self.repeat)
+        self._make(song)
 
-    def _start(self, song: int) -> None:
-        path = song_file(self.folder, song)
-        with wave.open(str(path)) as file:
-            sound = file.readframes(file.getnframes())
-        loop = int(path.with_suffix(".loop").read_text())
-        whole = self.pygame.mixer.Sound(buffer=sound)
+    def _start(self, path: Path) -> None:
+        """From the place where the song is."""
+        try:
+            with wave.open(str(path)) as file:
+                sound = file.readframes(file.getnframes())
+            loop = int(song_file(self.folder, self.song).with_suffix(".loop").read_text())
+        except OSError:  # Windows may hold a new file for a moment: again in the next frame
+            return
+        at = int(self.place * RATE) * 4
+        if at >= len(sound) and loop < len(sound):
+            at = loop + (at - loop) % (len(sound) - loop)
         self.repeat = self.pygame.mixer.Sound(buffer=sound[loop:]) if loop < len(sound) else False
-        self.music.play(whole)
+        self.playing = path
+        if at < len(sound):
+            self.music.play(self.pygame.mixer.Sound(buffer=sound[at:]), fade_ms=60 if at else 0)
+        else:
+            self.music.stop()  # it is over
         self.music.set_volume(0 if self.muted else LOUDNESS)
 
-    def _make(self, song: int) -> None:
+    def _next(self, song: int | None) -> tuple[Path, str, int] | None:
+        """What to make: the song that plays, then its remix, then the other remixes for later."""
+        jobs = []
+        if song is not None:
+            jobs.append((song_file(self.folder, song), "sound", song))
+        if self.remixed:
+            others = [number for number in range(self.songs) if number != song]
+            jobs += [(self.remix_file(self.folder, n), "remix", n) for n in ([] if song is None else [song]) + others]
+        return next((job for job in jobs if job[0] not in self.failed and not job[0].exists()), None)
+
+    def _make(self, song: int | None) -> None:
         if self.maker is not None:
-            number, process = self.maker
+            job, process = self.maker
             if process.poll() is None:
-                return
-            if process.returncode:
-                self.failed.add(number)
+                if job[2] == song or song is None or self.playing:
+                    return
+                process.terminate()  # something for later; this song is needed now
+            elif process.returncode:
+                self.failed.add(job[0])
             self.maker = None
-        elif song not in self.failed and self.rom_path:
-            command = [sys.executable, "-m", "shubibinman.sound", str(self.rom_path.resolve()), str(self.folder), str(song)]
-            hidden = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            self.maker = song, subprocess.Popen(command, cwd=Path(__file__).parents[1], creationflags=hidden)
+        elif self.rest:
+            self.rest -= 1
+            return
+        self.rest = REST
+        job = self._next(song)
+        if job and self.rom_path:
+            command = [sys.executable, "-m", f"shubibinman.{job[1]}", str(self.rom_path.resolve()), str(self.folder), str(job[2])]
+            quiet = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if job[1] == "remix":
+                quiet |= getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+            self.maker = job, subprocess.Popen(command, cwd=Path(__file__).parents[1], creationflags=quiet)
 
     def close(self) -> None:
         if self.maker is not None and self.maker[1].poll() is None:
             self.maker[1].terminate()
+            self.maker[1].wait()
         if self.on:
             self.pygame.mixer.quit()
 

@@ -79,6 +79,8 @@ def run(rom: Rom, max_frames: int | None = None, scene_type=BootScene, windowed:
                     continue
                 if player and event.type == pygame.KEYDOWN and event.key == pygame.K_m:
                     player.mute()
+                if player and event.type == pygame.KEYDOWN and event.key == pygame.K_r:
+                    player.switch()
                 if can_hd and event.type == pygame.KEYDOWN and event.key == pygame.K_h:
                     hd = not hd
                 if can_hd and event.type == pygame.KEYDOWN and event.key == pygame.K_t:

@@ -3,6 +3,7 @@ import struct
 import sys
 import textwrap
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from shubibinman import (
     app, areas, blocks, boss, cave, contact, controls, demo, effects, enemies, english, forest, fortress, game, hd, hero, items,
     movers, museum, opening, palace, placements, planner, rom, sound, sprites, stage, stages, talks, text, title, viewer,
+    remix,
 )
 import pygame
 
@@ -1456,6 +1458,70 @@ class SoundTests(unittest.TestCase):
             finally:
                 player.close()
                 pygame.quit()
+
+    @unittest.skipUnless(HAS_ROM, "needs the ROM")
+    def test_the_remix_takes_over_where_the_song_is(self):
+        import pygame
+
+        with tempfile.TemporaryDirectory() as folder:
+            player = sound.Player(rom.load(), Path(folder))
+            plain, better = sound.song_file(Path(folder), 7), remix.remix_file(Path(folder), 7)
+            player._make = lambda song: None
+            try:
+                sound.save_wave(plain, bytes(4 * sound.RATE * 3))
+                plain.with_suffix(".loop").write_text(str(4 * sound.RATE))
+                for _ in range(120):
+                    player.update(7, [])
+                self.assertEqual(player.playing, plain)
+                sound.save_wave(better, bytes(4 * sound.RATE * 3))
+                player.update(7, [])
+                self.assertEqual(player.playing, better)
+                self.assertAlmostEqual(player.place, 2.0, delta=0.05)
+                self.assertAlmostEqual(player.music.get_sound().get_length(), 1.0, delta=0.05)  # what is left of it
+                self.assertAlmostEqual(player.repeat.get_length(), 2.0, delta=0.01)
+                player.switch()
+                player.update(7, ["blast"])
+                self.assertEqual(player.playing, plain)
+                player.place = 10.5  # it has repeated: 1.5 seconds are left of its 3
+                player.switch()
+                player.update(7, [])
+                self.assertAlmostEqual(player.music.get_sound().get_length(), 0.5, delta=0.05)
+                player.update(8, [])
+                self.assertIsNone(player.playing)
+            finally:
+                player.close()
+                pygame.quit()
+
+    @unittest.skipUnless(HAS_ROM, "needs the ROM")
+    def test_a_remix_is_as_long_and_as_loud_as_the_song(self):
+        class Here:  # does the work of a pool in this process
+            map = staticmethod(lambda work, jobs, size: [work(job) for job in jobs])
+            starmap = staticmethod(lambda work, jobs: [work(*job) for job in jobs])
+
+        data = rom.load().data
+        plain, loop = sound.render(data, 10)
+        mixed = remix.remix(data, 10, plain, loop, Here)
+        self.assertEqual(len(mixed), len(plain))
+        old, new = memoryview(plain).cast("h"), memoryview(mixed).cast("h")
+        self.assertLess(max(map(abs, new)), 32768 - 60)
+        self.assertAlmostEqual(remix.heard((new[::2], new[1::2])) / remix.heard((old[::2], old[1::2])), 1, delta=0.05)
+        self.assertNotEqual(new[::2].tolist(), new[1::2].tolist())
+        silent, loop = sound.render(data, 21)
+        self.assertEqual(remix.remix(data, 21, silent, loop, Here), silent)
+
+    def test_the_clear_filter_keeps_a_tone(self):
+        tone = [1000 * math.sin(i / 3) for i in range(400)]
+        out = remix.play_clear((tone, None), 0.5, 700)
+        for i in range(100, 600):
+            self.assertAlmostEqual(out[i], 1000 * math.sin(i / 6), delta=12)
+
+    def test_voices_change_their_loudness_without_jumps(self):
+        class Flat:
+            samples = {5: ([1000] * 32, 0)}
+
+        fading = sound.Instrument(5, 60, 0, 0x8F, 0xF2, 0, (), 0)
+        out = sound.sound_of(Flat, fading, 60, ((0, 1.0),), 20000)
+        self.assertLess(max(abs(a - b) for a, b in zip(out[10:], out[11:])), 2)
 
 
 @unittest.skipUnless(HAS_ROM, "needs the ROM")
