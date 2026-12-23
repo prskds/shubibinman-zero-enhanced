@@ -1,0 +1,52 @@
+# Shubibinman Zero, in Python
+
+An unofficial, reverse-engineered Python port of *BS Kaizou Choujin Shubibinman Zero*, in widescreen and with optional
+HD graphics. The game code is written from scratch. Graphics and sound are read from your own copy of the ROM, which is
+**not included**, and neither are the HD graphics, because they derive from the game's art.
+
+| | |
+|---|---|
+| ![The street in level 1](docs/images/street.png) | ![The octopus in the aquarium](docs/images/aquarium.png) |
+| ![The forest in level 3](docs/images/forest.png) | ![The lava cave in level 4](docs/images/lava-cave.png) |
+| ![Blades and a hover platform in the palace](docs/images/palace.png) | ![Master in the big top](docs/images/big-top.png) |
+
+*Taken from the port with the HD graphics on, while it plays itself.*
+
+**Status:** all six levels can be played from start to finish, each with its bosses, items, scores, credits, music and
+sound effects. After the opening scenes comes the title screen: choose 1PLAYER, where the computer plays the second hero,
+or 2PLAYERS. Left alone for half a minute, it plays itself until you press a key. After the last boss come the ending and
+the staff roll.
+
+Where enemies stand, how strong they are, how the bosses fight and how platforms and traps move follow the rules found in
+the ROM. Still missing: the talks with the bosses, the score table after the staff roll, and some of the heroes' moves,
+the joint attacks among them. A few sounds are guesses.
+
+## Playing
+
+1. Install Python 3.11+ and pygame: `py -m pip install pygame`
+2. Put your `.sfc` file in `rom/` or in this folder.
+3. Run `py run.py`
+
+- `py run.py play 3` skips the title and starts at level 3 (1 to 6); it plays itself until you press a key
+
+- `py run.py sounds` plays every song and sample
+- `py run.py export` saves every decoded graphic to `extracted/`
+- `py run.py sprites` browses the heroes' animation frames
+
+## Controls and view
+
+The view is widescreen (400x224), so it shows more of the level than the original 256x224.
+
+Arrows run, Z or Space jumps, A attacks (hold, then release, for a charge shot), down crouches, down + Z drops
+through a platform, Shift swaps hero. W skips to the next area and Q goes back one.
+With two players, the second hero uses J and L to run, N to jump, B to attack and K to crouch, or the last gamepad
+connected. Shift does not swap heroes then.
+H turns the HD graphics off and on. They are in `hd/`, which is not part of this repository; without those files the game shows the original ones enlarged. `py tools/hd_collect.py`
+and then `py tools/hd_build.py` make them from your ROM, all but the redrawn heroes and enemies.
+Enter pauses, and continues when you run out of life, as long as there are credits. M turns the sound off and on.
+Songs are made from the ROM the first time they are needed (a few seconds) and kept in `extracted/sound/`.
+
+On a gamepad (Xbox layout) A jumps, X attacks, Start pauses, Back swaps hero, and LB and RB change area.
+
+All buttons: arrows, Z = B, A = Y, X = A, S = X, Q/W = L/R, Enter = Start, Shift = Select, Esc quits.
+See [docs/findings.md](docs/findings.md) for what is known about the ROM.

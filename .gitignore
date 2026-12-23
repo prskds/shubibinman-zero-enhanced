@@ -1,0 +1,15 @@
+# Never commit the game or anything extracted from it
+*.sfc
+*.smc
+*.bs
+*.srm
+/rom/
+/extracted/
+/reference/
+/hd/
+
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+
