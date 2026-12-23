@@ -71,10 +71,12 @@ def run(rom: Rom, max_frames: int | None = None, scene_type=BootScene, windowed:
         frames = 0
         while max_frames is None or frames < max_frames:
             for event in pygame.event.get():
-                if event.type == pygame.QUIT or (
-                    event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
-                ):
+                escape = event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
+                if event.type == pygame.QUIT or escape and not hasattr(scene, "escape"):
                     return frames
+                if escape:
+                    scene.escape()  # a menu, with a way to quit in it
+                    continue
                 if player and event.type == pygame.KEYDOWN and event.key == pygame.K_m:
                     player.mute()
                 if can_hd and event.type == pygame.KEYDOWN and event.key == pygame.K_h:
@@ -94,6 +96,8 @@ def run(rom: Rom, max_frames: int | None = None, scene_type=BootScene, windowed:
                 if hasattr(scene, "second"):
                     scene.second = controls.second()
                 scene.update(controls.frame())
+                if getattr(scene, "quit", False):
+                    return frames
                 if player:
                     player.update(scene.song, scene.sounds)
                 pending -= 1

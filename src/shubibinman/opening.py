@@ -113,6 +113,16 @@ TRAIL = tuple(tuple(row.split()) for row in (
 BALL_POSE, DOME_POSE, BIG_FRAMES = 6, 9, 11
 
 
+def from_afar(keys):
+    """Whoever walks in from the edge of the original's picture sets out earlier, at the same speed, from the edge of ours."""
+    (start, pictures, x, up, facing), after = keys[:2]
+    if 0 <= x <= 256:
+        return keys
+    further = MIDDLE + 8 if x > 256 else -MIDDLE - 8
+    earlier = further * (after[0] - start) / (x - after[2])
+    return ((start - earlier, pictures, x + further, up, facing), *keys[1:])
+
+
 class Actor:
     """What the sprite painter needs to know about somebody."""
 
@@ -324,7 +334,7 @@ class OpeningScene:
         painter = self.painter
         screen.blit(painter.street, (0, 0))
         for who, keys in actors:
-            actor = pose_at(keys, time)
+            actor = pose_at(from_afar(keys), time)
             if actor:
                 painter.sprites.draw(screen, actor, *CAST[who], -MIDDLE, 0)
         start, end, x0, x1, up = SHOT

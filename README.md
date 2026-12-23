@@ -33,7 +33,8 @@ What you will see:
 4. **The ending**, the staff roll, and your score's place in the ranking.
 
 `py run.py play 3` skips the opening and the title and starts a one-player game at level 3 (any level from 1 to 6).
-There is no saving.
+Esc opens a menu where you can save and load (three places), go back to the title, or quit. A saved game goes on from the
+beginning of the area you were in, with your score, life and credits. Saved games are kept in `saves/`.
 
 ## Controls
 
@@ -52,7 +53,7 @@ There is no saving.
 
 With two players, the gamepad connected last belongs to the second player.
 
-M turns the sound off and on, H the HD graphics. T switches the talks between English and Japanese. Esc quits.
+M turns the sound off and on, H the HD graphics. T switches the talks between English and Japanese. Esc opens the menu.
 The game starts full screen; F11 or Alt+Enter switches to a window and back, and `py run.py --window` starts in one.
 In a talk, jump or attack hurries the text along.
 
@@ -73,9 +74,10 @@ In a talk, jump or attack hurries the text along.
 platforms behave, what blows do, the camera's heights, the story scenes, sounds, points, credits, and the ranking.
 
 **Ours, or different:**
-- The view is 400x224 instead of 256x224, so you see more of each level.
+- The view is 400x224 instead of 256x224, so you see more of each level and of the story scenes. In those, whoever
+  waits for their turn stands further out and comes in a little faster.
 - The English story is a new translation. The words of the theme song are left out.
-- Changing hero in the middle of a one-player game, the pause, skipping areas and starting at a level.
+- Saving and loading, changing hero in the middle of a one-player game, the pause, skipping areas and starting at a level.
 - How the computer plays when the game shows itself.
 - How the first boss fights and a few colours were judged by eye from videos.
 

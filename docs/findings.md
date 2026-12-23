@@ -320,6 +320,11 @@ shows from 160 px above that height, between 0 and 255. The lists are named in t
 `0x297B5`, `0x299BD`, `0x29B69`, `0x29E83`). The port uses them, except on the stairs (map 95), which it stacks up differently.
 
 ## Wide view
+The maps of the story scenes are at least 512 px wide, so the wide view shows more of them. Those who wait just outside the original's 256 px
+are drawn further out (`Stage.seen_at`); in the opening they set out earlier instead.
+
+Tiles with bit `0x2000` set in their metatile word stand in front of the characters, in every level: trucks, crates, the fence at the exit, water.
+
 The original's enemies notice a hero 72-210 px away, enough for its narrow screen. In ours those near the edge stood idle, so our
 rule is: whoever is in view notices the heroes, except at the edge of a pit, and shoots half as often from beyond the old distance.
 

@@ -52,6 +52,7 @@ class Actor:
     hidden: bool = True
     grounded: bool = False
     falls: bool = True
+    carried: bool = False  # has it moved yet?
     frame: int = 0
     picture: int | None = None  # of a prop: where its layout is
     pictures: int = 0  # of a prop: what its layouts are counted from
@@ -144,6 +145,8 @@ class Stage:
 
     @property
     def light(self) -> float:
+        if not self.frames:
+            return 0.0  # nobody is in place yet
         return min(1.0, self.words.get(LIGHT, 15) / 15) * max(0.0, 1 - self.ending / FADE)
 
     def update(self, pressed) -> None:
@@ -186,6 +189,7 @@ class Stage:
             self._follow(thread, hasty)
         self.threads = [thread for thread in self.threads if not thread.done]
         for actor in self.actors.values():
+            actor.carried = actor.carried or bool(actor.speed_x)
             self._move(actor)
             self._show(actor)
         self._look()
@@ -486,6 +490,25 @@ class Stage:
                 actor.picture = actor.pictures + which
         actor.left -= 1
 
+    @property
+    def view(self) -> int:
+        """The left edge of the picture. On a map of its own the wide view keeps to the map, which is wider than the original shows."""
+        if self.place is None:
+            return int(self.left)
+        return int(max(0, min(self.world.width - self.width, self.left)))
+
+    def seen_at(self, actor: Actor) -> float:
+        """Where to draw somebody. Whoever waits just outside the original's picture would stand in plain sight in the wide one;
+        so the last steps to its edge are drawn out until they reach ours."""
+        if self.place is None or self.place == IN_THE_AIR or actor.slot not in CAST and not actor.carried:
+            return actor.x
+        near = self.left + (self.width - SEEN) / 2  # the original's left edge
+        for edge, side, room in ((near, -1, near - self.view), (near + SEEN, 1, self.view + self.width - near - SEEN)):
+            inside = (edge - actor.x) * side
+            if inside < WINGS:
+                return actor.x + side * room * min(1.0, 1 - inside / WINGS)
+        return actor.x
+
     def _look(self) -> None:
         if self.followed:  # an eighth of the way, at most 8: ROM 0x4F7D
             goal = max(self.lowest, min(self.highest, self.followed.x - self.width / 2))
@@ -512,7 +535,8 @@ BOSS_FIRST = {  # who is there from the beginning, and where
     0xC27C: (GALKO_AT, 288, 240), 0xC9F6: (VILLAIN_AT, 584, 320),
 }
 EFFECT_COLORS = 0x0C588B
-SIDE = (400 - SEEN) // 2
+IN_THE_AIR = 142  # a map with nothing but sky
+WINGS = 80
 
 
 def between(data: bytes, start: int, place: int, heroes: int, layer, width: int) -> Stage:
@@ -566,7 +590,7 @@ class StagePainter:
         return self._things[key]
 
     def background(self, screen, stage: Stage) -> None:
-        left, top = int(stage.left), int(stage.top)
+        left, top = stage.view, int(stage.top)
         screen.fill((0, 0, 0))
         behind = BEHIND.get(stage.place)
         if behind == NIGHT:
@@ -574,8 +598,8 @@ class StagePainter:
                 for y in range(y0, y1):
                     screen.fill([int(a + (b - a) * (y - y0) / (y1 - y0)) for a, b in zip(low, high)], (0, y, screen.get_width(), 1))
         if behind:
-            side = (screen.get_width() - SEEN) // 2  # half as fast as the original's view, which begins this much further right
-            self.renderer(behind).draw(screen, (left + side) // 2 - side, top // 2, wrap=True)
+            seen = int(stage.left) + (screen.get_width() - SEEN) // 2  # half as fast as the original's view, which begins here
+            self.renderer(behind).draw(screen, seen // 2 - (seen - left), top // 2, wrap=True)
         front = self.renderer(stage.place)
         if stage.start == FIRST:
             front = self._tinted.setdefault(stage.place, None) or firelit(front.layer)
@@ -587,23 +611,20 @@ class StagePainter:
         return 2 if stage.shaking % 2 else 0
 
     def cast(self, screen, stage: Stage) -> None:
-        left, top = int(stage.left), int(stage.top) + self._shake(stage)
+        left, top = stage.view, int(stage.top) + self._shake(stage)
         for actor in sorted(stage.actors.values(), key=lambda who: who.slot in CAST):
             if actor.hidden:
                 continue
             if actor.slot in CAST:
                 sprites, palette, _ = CAST[actor.slot]
                 if 0 <= actor.frame < sprites.count and actor.animation:
-                    self.painter.draw(screen, actor, sprites, palette, left, top)
+                    self.painter.draw(screen, actor, sprites, palette, left - round(stage.seen_at(actor) - actor.x), top)
             elif actor.picture and actor.animation != PIVOT:
                 picture, x, y = self._thing(actor, stage.start)
-                screen.blit(picture, (int(actor.x) - left - x, int(actor.y) - top - y))
+                screen.blit(picture, (int(stage.seen_at(actor)) - left - x, int(actor.y) - top - y))
 
     def finish(self, screen, stage: Stage, window) -> None:
-        """The light, the edges of the original's picture on a map of its own, and the window."""
-        if stage.place is not None:  # those who wait for their turn stand just outside it
-            for x in (0, screen.get_width() - SIDE):
-                screen.fill((0, 0, 0), (x, 0, SIDE, screen.get_height()))
+        """The light and the window."""
         if stage.light < 1:
             screen.fill((int(255 * stage.light),) * 3, special_flags=pygame.BLEND_MULT)
         if stage.showing:

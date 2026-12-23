@@ -57,7 +57,7 @@ def over(_):
     """tiles in front of the characters: the same drawing, less of it"""
     from shubibinman import rom,areas,stages;d=rom.load().data;I={i.map:i for _,i in stages.layer_infos(d)};o=[]
     pygame.init();pygame.display.set_mode((10,10))
-    for m in sorted({a.map for a in areas.AREAS if a.level>=3}):
+    for m in sorted({a.map for a in areas.AREAS}):
         L=stages.LayerRenderer(stages.load_layer(d,I[m]));seen=set()
         for y in range(L.layer.height):
             for x in range(L.layer.width):

@@ -150,6 +150,33 @@ class DemoScene:
         self.enter(next(i for i, area in enumerate(AREAS) if area.level == level))
 
     @property
+    def state(self) -> dict | None:
+        """What a saved game holds, or None when nobody is playing."""
+        if self.playing_itself or self.over or self.won:
+            return None
+        return {
+            "area": self.area.name, "two_players": self.two_players, "scores": list(self.scores), "most": list(self.most),
+            "health": [hero.health for hero in self.heroes], "absent": [out == ABSENT for out in self.out],
+            "credits": self.credits, "leader": self.leader, "first": self.first,
+        }
+
+    def go_on(self, state: dict) -> None:
+        """Take up a saved game, from the beginning of its area."""
+        self.playing_itself = self.paused = self.finished = False
+        self.won, self.over = None, 0
+        self.two_players = state["two_players"]
+        self.solo = not self.two_players
+        self.leader, self.first, self.credits = state["leader"], state["first"], state["credits"]
+        self.scores, self.most = list(state["scores"]), list(state["most"])
+        for hero, health in zip(self.heroes, state["health"]):
+            hero.health = health
+        for hero, most in zip(self.heroes, self.most):  # none left: whoever it was waited to continue
+            hero.health = min(hero.health, most) or most
+        self.out = [ABSENT if absent else 0 for absent in state["absent"]]
+        self.arrived = 1
+        self.enter(next(number for number, area in enumerate(AREAS) if area.name == state["area"]))
+
+    @property
     def song(self) -> int | None:
         """The music for this moment."""
         if self.over:
@@ -825,7 +852,7 @@ class DemoScene:
         left, top = self.camera
         stage = self.talks[0] if self.talks else None
         if stage:
-            left, top = int(stage.left), int(stage.top)
+            left, top = stage.view, int(stage.top)
         if self.time % 2 and any(getattr(enemy, "shakes", False) for enemy in self.enemies):
             left += SHAKE
         screen.fill((0, 0, 0))
@@ -870,8 +897,7 @@ class DemoScene:
             self.effect_painter.draw_shot(screen, shot, left, top)
         for effect in self.effects:
             self.effect_painter.draw(screen, effect, left, top)
-        if self.area.level >= 3:
-            self.front.draw(screen, left, top, over=True, skip=self.world.opened)  # the water in front of who falls in
+        self.front.draw(screen, left, top, over=True, skip=self.world.opened)  # trucks, fences, water: marked so in the map
         for popup in self.popups:
             self.item_painter.draw_popup(screen, popup, left, top)
         self._draw_status(screen)

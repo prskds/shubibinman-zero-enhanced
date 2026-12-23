@@ -2,6 +2,8 @@ import os
 import struct
 import sys
 import textwrap
+import json
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -1737,6 +1739,98 @@ for _number, _area in enumerate(areas.AREAS):
 
 
 @unittest.skipUnless(HAS_ROM, "needs the ROM")
+class MenuTests(unittest.TestCase):
+    def setUp(self):
+        from shubibinman.saves import Saves
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.saves = Saves(Path(folder.name) / "saves")
+
+    def press(self, play, *buttons):
+        for button in buttons:
+            play.update(frozenset({button}))
+            play.update(frozenset())
+
+    def test_a_game_is_saved_and_goes_on_later(self):
+        play = game.GameScene(rom.load(), 3, self.saves)
+        play.game.enter(15)
+        play.game.talks = []
+        play.game.scores, play.game.credits, play.game.most = [51230, 0], 2, [40, 32]
+        play.game.heroes[0].health = 17
+        play.escape()
+        time = play.game.time
+        self.press(play, "down", "B", "B")  # SAVE GAME, the first place
+        self.assertEqual((play.game.time, play.menu.message), (time, "SAVED"))
+        play.escape()
+        play.escape()
+        self.assertIsNone(play.menu)
+
+        later = game.GameScene(rom.load(), None, self.saves)  # started again: the opening is on
+        later.escape()
+        self.press(later, "down")
+        self.assertEqual(later.menu.lines[later.menu.at][0], "LOAD GAME")  # there is nothing to save
+        self.press(later, "start", "start")
+        now = later.scene
+        self.assertIs(now, later.game)
+        self.assertEqual((now.number, now.scores, now.credits, now.most, now.heroes[0].health), (15, [51230, 0], 2, [40, 32], 17))
+        self.assertTrue(now.solo and not now.playing_itself and not now.paused)
+        self.assertEqual(now.out[1], demo.ABSENT)
+
+    def test_two_players_come_back_and_the_missing_one_stays_away(self):
+        play = game.GameScene(rom.load(), 2, self.saves).game
+        play.start(two_players=True)
+        play.scores, play.out = [100, 900], [demo.ABSENT, 0]
+        play.leader = 1
+        self.assertTrue(self.saves.save(2, play.state))
+        other = demo.DemoScene(rom.load())
+        other.go_on(self.saves.load(2))
+        self.assertEqual((other.two_players, other.out, other.leader, other.scores), (True, [demo.ABSENT, 0], 1, [100, 900]))
+
+    def test_writing_over_a_saved_game_needs_a_second_press(self):
+        play = game.GameScene(rom.load(), 1, self.saves)
+        self.saves.save(0, {**play.game.state, "scores": [777, 0]})
+        play.escape()
+        self.press(play, "down", "B", "B")
+        self.assertEqual(self.saves.load(0)["scores"], [777, 0])
+        self.press(play, "B")
+        self.assertEqual(self.saves.load(0)["scores"], [0, 0])
+
+    def test_damaged_files_count_as_empty(self):
+        good = demo.DemoScene(rom.load())
+        good.start(False)
+        self.saves.save(0, good.state)
+        file = self.saves.folder / "game1.json"
+        whole = json.loads(file.read_text())
+        for change in ({"area": "nowhere"}, {"credits": -1}, {"scores": [1]}, {"most": [0, 32]}, {"absent": [True, True]}, {"version": 9}):
+            file.write_text(json.dumps({**whole, **change}))
+            self.assertIsNone(self.saves.load(0), change)
+        file.write_text("{")
+        self.assertIsNone(self.saves.load(0))
+        self.assertIsNone(self.saves.load(1))
+
+    def test_quit_title_and_the_button_that_chose(self):
+        play = game.GameScene(rom.load(), 1, self.saves)
+        play.escape()
+        play.update(frozenset({"B"}))  # CONTINUE
+        play.game.talks = []
+        for _ in range(5):
+            play.update(frozenset({"B"}))
+        self.assertNotIn("B", play.game.previous)  # still the same press: nobody jumps
+        play.update(frozenset())
+        play.update(frozenset({"B"}))
+        self.assertIn("B", play.game.previous)
+        play.escape()
+        play.update(frozenset())
+        self.press(play, "up", "up", "B")
+        self.assertIs(play.scene, play.title)
+        play.escape()
+        self.assertFalse(play.quit)
+        self.press(play, "up", "B")
+        self.assertTrue(play.quit)
+
+
+@unittest.skipUnless(HAS_ROM, "needs the ROM")
 class OnePlayerTests(unittest.TestCase):
     def game(self, two=False, level=1):
         play = game.GameScene(rom.load(), level)
@@ -1752,6 +1846,48 @@ class OnePlayerTests(unittest.TestCase):
             scene.update(())
             fires = max(fires, sum(who.slot not in stage.CAST and who.animation == 0xF2A7 for who in scene.actors.values()))
         self.assertEqual(fires, 3)
+
+    def test_a_scene_begins_dark(self):
+        scene = self.game().game
+        screen = pygame.Surface((400, 224))
+        scene.draw(screen)
+        self.assertEqual(pygame.transform.average_color(screen)[:3], (0, 0, 0))
+
+    def test_scenes_fill_the_wide_view_and_whoever_waits_stays_out_of_it(self):
+        scene = self.game().game.talks[0]
+        for _ in range(400):
+            scene.update(())
+        self.assertTrue(0 <= scene.view <= scene.world.width - 400)
+        near = scene.left + 72
+        who = next(iter(scene.actors.values()))
+        for x, hidden in ((near - 20, True), (near + 276, True), (near + 128, False)):
+            who.x = x
+            self.assertEqual(not -8 < scene.seen_at(who) - scene.view < 408, hidden, x)
+        self.assertEqual(scene.seen_at(who), near + 128)
+        places = []
+        for x in range(int(near) - 30, int(near) + 286):
+            who.x = x
+            places.append(scene.seen_at(who))
+        self.assertEqual(places, sorted(places))  # nobody jumps or goes backwards
+
+    def test_trucks_stand_in_front_of_enemies(self):
+        scene = self.game().game
+        scene.enter(1)
+        scene.talks, scene.arrived, scene.popups = [], 100, []
+        screens = []
+        for there in (True, False):
+            if not there:
+                scene.enemies = []
+            for hero in scene.heroes:
+                hero.x, hero.y = 60, 384
+            scene.camera = [300, 200]
+            screen = pygame.Surface((400, 224))
+            scene.enemies = [enemy for enemy in scene.enemies if abs(enemy.x - 420) < 1]
+            if there:
+                scene.enemies = [enemies.Robot(420, 360)]
+            scene.draw(screen)
+            screens.append(pygame.image.tobytes(screen.subsurface((100, 130, 40, 30)), "RGB"))
+        self.assertEqual(*screens)
 
     def test_heroes_are_seen_and_flicker_only_while_safe(self):
         from shubibinman import demo
