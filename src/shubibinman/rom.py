@@ -5,10 +5,14 @@ Offsets in this project are file offsets into the 1 MiB image, never CPU address
 from __future__ import annotations
 
 import hashlib
+import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+# Where the ROM, saved games and music are. The Windows file keeps its code somewhere else.
+IN_WINDOWS_FILE = "SHUBIBINMAN_HOME" in os.environ
+HOME = Path(os.environ.get("SHUBIBINMAN_HOME") or PROJECT_ROOT)
 KNOWN_SHA1 = "4b6d6f51173984c2f1e2f379c53174e8e5083cae"
 ROM_SIZE = 0x100000
 HEADER = 0xFFB0  # HiROM position; Satellaview layout, 0x30 bytes
@@ -58,12 +62,12 @@ def parse(data: bytes) -> Rom:
     return rom
 
 
-def find(root: Path = PROJECT_ROOT) -> Path:
+def find(root: Path = HOME) -> Path:
     for folder in (root / "rom", root):
         for pattern in ("*.sfc", "*.smc", "*.bs"):
             for path in sorted(folder.glob(pattern)):
                 return path
-    raise RomError(f"No ROM found. Put your .sfc file in {root / 'rom'}.")
+    raise RomError(f"No ROM found. Put your .sfc file in {root}.")
 
 
 def load(path: Path | None = None) -> Rom:

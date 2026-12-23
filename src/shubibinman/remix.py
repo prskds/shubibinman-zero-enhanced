@@ -7,9 +7,10 @@ from __future__ import annotations
 import math
 import os
 import sys
+import threading
 import wave
 from array import array
-from multiprocessing import Pool
+from multiprocessing import Pool, parent_process
 from pathlib import Path
 
 from . import sound
@@ -266,9 +267,19 @@ def save_remix(data: bytes, number: int, folder: Path, pool) -> Path:
     return remix_file(folder, number)
 
 
+def _end_with_the_parent() -> None:
+    """When the game closes it ends the maker; its helpers must not go on alone."""
+
+    def wait() -> None:
+        parent_process().join()
+        os._exit(0)
+
+    threading.Thread(target=wait, daemon=True).start()
+
+
 if __name__ == "__main__":
     from .rom import load
 
-    with Pool(max(1, min(WORKERS, (os.cpu_count() or 2) // 2))) as workers:
+    with Pool(max(1, min(WORKERS, (os.cpu_count() or 2) // 2)), _end_with_the_parent) as workers:
         for song in sys.argv[3:]:
             save_remix(load(Path(sys.argv[1])).data, int(song), Path(sys.argv[2]), workers)

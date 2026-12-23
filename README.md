@@ -15,7 +15,18 @@ graphics come as patches that hold only what differs from the original art, so t
 
 *The port with HD graphics on, playing itself.*
 
-## Playing
+## Playing on Windows
+
+1. Download `Shubibinman.exe` from [the latest release](https://github.com/prskds/shubibinman-zero-enhanced/releases/latest)
+   and put it in a folder of its own.
+2. Put your ROM (`.sfc`, `.smc` or `.bs`) in the same folder.
+3. Double-click `Shubibinman.exe`. You do not need Python.
+
+Windows may warn that it does not know the publisher, because the file is not signed: choose *More info*, then *Run anyway*.
+Saved games and music are kept in that folder. The program unpacks itself once into `%LOCALAPPDATA%\ShubibinmanZeroEnhanced`;
+delete that folder too if you want to remove the game. Only one version of the ROM has been tried.
+
+## Playing with Python
 
 1. Install Python 3.11 or newer, then pygame: `py -m pip install pygame`
 2. Put your ROM (`.sfc`, `.smc` or `.bs`) in this folder or in a folder called `rom`.
@@ -101,6 +112,7 @@ The two patches are in `hd/`. Without them, the game shows the original pictures
 - `py run.py sprites` browses the heroes' animation frames
 - `py run.py export` saves the graphics to `extracted/`
 - `py tests/test_core.py` runs the tests
+- `py tools/build_windows.py` makes `dist/Shubibinman.exe` (on Windows)
 
 ## Sound
 

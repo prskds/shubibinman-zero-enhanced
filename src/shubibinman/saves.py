@@ -9,9 +9,9 @@ import os
 from pathlib import Path
 
 from .areas import AREAS
-from .rom import PROJECT_ROOT
+from .rom import HOME
 
-FOLDER = PROJECT_ROOT / "saves"
+FOLDER = HOME / "saves"
 PLACES = 3
 VERSION = 1
 

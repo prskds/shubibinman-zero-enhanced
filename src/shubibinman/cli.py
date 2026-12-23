@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import traceback
 from pathlib import Path
 
 from . import rom as rom_module
@@ -27,9 +28,34 @@ def write_sheet(data: bytes, offset: int, count: int, bpp: int, out: Path, cols:
     pygame.image.save(sheet, str(out))
 
 
+def tell(message: str) -> None:
+    """The Windows file has no console: it says it in a box."""
+    if not rom_module.IN_WINDOWS_FILE:
+        print(f"error: {message}", file=sys.stderr)
+    elif sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, message, "Shubibinman Zero: Enhanced", 0x10040)  # with an i, in front
+
+
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except Exception:
+        if not rom_module.IN_WINDOWS_FILE:
+            raise
+        try:
+            (rom_module.HOME / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        except OSError:
+            pass
+        tell("The game stopped because of a mistake in it. What happened is in error.txt, next to the game.")
+        return 1
+
+
+def _main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(errors="replace")  # the title is Japanese
+        if stream:  # there is none without a console
+            stream.reconfigure(errors="replace")  # the title is Japanese
     parser = argparse.ArgumentParser(prog="shubibinman")
     parser.add_argument("--rom", type=Path, help="ROM path (default: search the project)")
     sub = parser.add_subparsers(dest="command")
@@ -58,13 +84,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Version:  {'the one this port targets' if known else 'UNKNOWN dump'}")
         elif args.command == "tiles":
             name = f"tiles_{args.offset:06X}_{args.bpp}bpp.png"
-            out = args.out or rom_module.PROJECT_ROOT / "extracted" / name
+            out = args.out or rom_module.HOME / "extracted" / name
             write_sheet(rom.data, args.offset, args.count, args.bpp, out, args.cols)
             print(out)
         elif args.command == "export":
             from .export import export_all
 
-            folder = rom_module.PROJECT_ROOT / "extracted"
+            folder = rom_module.HOME / "extracted"
             print(f"{len(export_all(rom.data, folder))} images saved in {folder}")
         elif args.command == "sprites":
             from .app import run
@@ -82,6 +108,6 @@ def main(argv: list[str] | None = None) -> int:
 
             run(rom, scene_type=GameScene, windowed=args.window, level=getattr(args, "level", None))
     except (rom_module.RomError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        tell(str(exc))
         return 1
     return 0

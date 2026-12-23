@@ -5,7 +5,7 @@ import pygame
 
 from .controls import Controls, players_controls
 from .hd import FACTOR, HdScreen, load_book
-from .rom import PROJECT_ROOT, Rom
+from .rom import HOME, Rom
 from .talks import language
 from .sound import RATE, Player
 
@@ -54,7 +54,7 @@ def run(rom: Rom, max_frames: int | None = None, scene_type=BootScene, windowed:
     """Run until the window closes; return the number of game frames simulated."""
     pygame.mixer.pre_init(RATE, -16, 2, 512)
     pygame.init()
-    player = Player(rom, PROJECT_ROOT / "extracted" / "sound") if hasattr(scene_type, "song") else None
+    player = Player(rom, HOME / "extracted" / "sound") if hasattr(scene_type, "song") else None
     try:
         desktop = pygame.display.get_desktop_sizes()[0]
         full = hasattr(scene_type, "song") and not windowed  # the game itself
