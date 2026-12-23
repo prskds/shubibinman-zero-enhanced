@@ -408,6 +408,10 @@ follows a list per map, a sixteenth of the way and at most 2 px; the port follow
 octopus 10000 (`0x76A0`), twins 12000 (`0x81FB`), clown 15000 (`0x10AB8`), Meke 20000 (`0x9718`), capsule 23000 (`0x22835`), iron face
 13100 (`0x25492`), last boss 39900 (`0x22A1B`). Which of them belongs to which area was judged by the order of the code.
 
+**Who plays.** A game starts with both heroes, Raita alone or Azuki alone (`0x52B4`, `0x52CD`, `0x52E6`), and nobody else follows a
+lone hero. What chooses between the last two was not found; the port starts with Raita. A second player can join for a credit
+(`0x10182`); the port has not got that. The computer's partner is only there while the game plays itself.
+
 **Credits.** 3 for one player, 2 for two (`0x52B2`-`0x52E9`).
 
 **Fighters at an edge** with a hero below: the one in the museum lunges off it (`0x1435F`), Kage just runs on (`0x14BFC`); both turn to
@@ -442,8 +446,15 @@ against block 11, which has other pictures at the same tiles.
 
 ## Talks (ROM code and data)
 - 35 scripts lie in bank 0xB from `0xB9785`; the code that starts each is at `0x26B8E`-`0x27169`. Which area each belongs to follows from
-  the scene that starts it and the map that scene loads. The tables in `talks.py` hold the result. Two scripts, at the very beginning
-  (`0xB9785`) and the very end (`0xBD76F`), and one in level 6 (`0xBBDA6`) say nothing.
+  the scene that starts it and the map that scene loads. The tables in `talks.py` hold the result. `0xB9785` comes before level 1. Two scripts,
+  at the very end (`0xBD76F`) and in level 6 (`0xBBDA6`), say nothing.
+- A script can ask whether a button was pressed to leave the scene out (`0xC5ADC`). Taking that for "yes" once made `0xB9785` look
+  empty.
+- What is said depends on who is there (`0x7FEF4E`: 1 Raita, 2 Azuki, 3 both); a lone hero has about 70 lines of their own.
+- Songs in the scripts count from 1 (routine `0xB81D5`); the port counts from 0. By this the first boss has song 12, not 5, which is only for his talk.
+- **Before level 1** (map 122 before 127, as in the staff roll): seen in the longplay at 78.5-110 s. Galko and two robots arrive, the
+  heroes appear in school uniform, change, and the robots are sent at them. Ours: the red of the fires, how the heroes arrive,
+  and the arrangement in `prologue.py`.
 - A script is a row of commands, each a word and its arguments: show a portrait, type a text, wait, jump, call, compare, and orders to the
   characters to walk or pose. The port follows the talk and leaves the walking out.
 - Text is Shift-JIS, two lines of up to 13 characters. The lettering is at `0xCAEF0`: pairs of a character (without its top bit) and the
@@ -468,7 +479,7 @@ Tiles `00`-`3F` follow ASCII from the space, with a few replaced by symbols. Por
 
 The things themselves are in the next section.
 
-Our own rules: the computer's hero returns free at count 5, and a game over starts the level again.
+Our own rules: the computer's hero, in the game that plays itself, returns free at count 5, and a game over starts the level again.
 
 ## Sound data
 Worked out from the data alone. The sound program (uploaded below address `0x1600`, file `0xD0000`-`0xD1498`) was not

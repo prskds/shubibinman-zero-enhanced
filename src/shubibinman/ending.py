@@ -35,6 +35,8 @@ FADE = 0.4
 TALK_FROM = 10.7  # when both have landed
 # until this many texts are over, the scene waits at this moment: before Kagemaru comes, before he leaves, before the balloon
 WAITS = ((4, 12.9), (9, 23.9), (11, 30.9), (12, 33.9))
+# with one hero alone nobody else comes: Raita leaves and the professor has the last word; from Azuki the professor sneaks away
+RAITA_WAITS, AZUKI_WAITS = ((9, 30.9), (10, 33.9)), ((6, 23.9), (10, 33.9))
 RANKING, RANKS = 0x29135, 90  # ROM: decimal, four bytes each, lowest digits first
 TABLE_START, TABLE_END, CLIMB_FRAMES, TABLE_ROWS = 171.0, 186.0, 4, 8  # the climb: 23 places in about 1.5 s
 GRAY = ((40, 40, 40), (100, 100, 100), (150, 150, 150))
@@ -86,6 +88,14 @@ HARBOUR_CAST = (
     ("kage", 24.0, 25.6, 60, -30, (3, 4, 5, 4), 12, 0),
     ("azuki", 34.0, 38.0, 262, 262, "lie", 1, 0), ("raita", 34.0, 38.0, 298, 298, "lie", 1, 0),
 )
+RAITA_CAST = (
+    ("doctor", 0.0, 38.0, 108, 108, (5,), 1, 0), ("raita", 9.2, 10.6, 430, 298, "fall", 1, 70),
+    ("raita", 10.6, 31.0, 298, 298, "stand", 1, 0), ("raita", 31.0, 32.4, 298, 440, "run", 1, 0),
+)
+AZUKI_CAST = (
+    ("doctor", 0.0, 24.0, 108, 108, (5,), 1, 0), ("doctor", 24.0, 27.0, 108, -40, (0, 1, 2, 1), 8, 0),
+    ("azuki", 9.0, 10.4, 400, 262, "fall", 1, 70), ("azuki", 10.4, 38.0, 262, 262, "stand", 1, 0),
+)
 ROLL_CAST = (
     ("raita", 41.0, 56.0, 116, 116, "stand", 1, 0), ("azuki", 41.0, 56.0, 278, 278, "stand", 1, 0),
     ("raita", 56.0, 58.0, 116, -40, "run", 1, 0), ("azuki", 56.0, 58.0, 278, 440, "run", 1, 0),
@@ -128,7 +138,7 @@ def ranking(data: bytes) -> list[int]:
 class EndingScene:
     """`done` once it is over, or when somebody presses a button after THE END (or Start before)."""
 
-    def __init__(self, rom: Rom, scores: tuple[int, int] = (0, 0)) -> None:
+    def __init__(self, rom: Rom, scores: tuple[int | None, int | None] = (0, 0)) -> None:
         self.data = data = rom.data
         self.scores = scores
         self.frames = 0
@@ -146,7 +156,10 @@ class EndingScene:
         self.balloon = EffectPainter._picture(ship, colors, 0x49, 3, 4)
         self.rider = EffectPainter._picture(ship, colors, 0x4C, 2, 3)
         self._cache: dict = {}
-        self.talk = Talk(data, AT_THE_END)
+        self.players = [number for number, score in enumerate(scores) if score is not None]
+        self.waits, self.cast = (WAITS, HARBOUR_CAST) if len(self.players) > 1 else \
+            ((RAITA_WAITS, RAITA_CAST), (AZUKI_WAITS, AZUKI_CAST))[self.players[0]]
+        self.talk = Talk(data, AT_THE_END, heroes=sum(number + 1 for number in self.players))
         self.window = TalkPainter(data)
         self.ranking = ranking(data)
 
@@ -166,7 +179,7 @@ class EndingScene:
         talking = self.time >= TALK_FROM and not self.talk.done
         if talking:
             self.talk.update(pressed)
-        if not any(self.talk.number < count and self.time >= moment for count, moment in WAITS):
+        if not any(self.talk.number < count and self.time >= moment for count, moment in self.waits):
             self.frames += 1
         if self.time >= TABLE_START:
             self.done = bool(pressed) or self.time > TABLE_END
@@ -209,7 +222,7 @@ class EndingScene:
             self.night.draw(screen, 0, NIGHT_TOP, wrap=True)
             self._draw_ship(screen, time)
             self.harbour.draw(screen, 0, TOP + 8)
-            self._draw_cast(screen, HARBOUR_CAST)
+            self._draw_cast(screen, self.cast)
             self._shade(screen, min(time, HARBOUR_END - time) / FADE)
             if time >= TALK_FROM and not self.talk.done:
                 self.window.draw(screen, self.talk.say, self.talk.shown)
@@ -228,14 +241,18 @@ class EndingScene:
                 if begin <= time < end:
                     self._draw_card(screen, lines, time - begin, end - time)
             for number, (score, x) in enumerate(zip(self.scores, (30, WIDTH - 62))):
+                if score is None:
+                    continue
                 self.text.write(screen, f"{score:6}", x, 1)
 
     def _draw_table(self, screen, climbed: int) -> None:
         """One list with both players in it, shown twice; each side scrolls up from the end to its own player."""
-        names = sorted([(-score, 0, None) for score in self.ranking] + [(-score, 1, who) for who, score in enumerate(self.scores)],
+        names = sorted([(-score, 0, None) for score in self.ranking] + [(-score, 1, who) for who, score in enumerate(self.scores) if score is not None],
                        key=lambda entry: entry[:2])
         for player, (score, colors) in enumerate(zip(self.scores, (BLUE, PINK))):
-            left = WIDTH // 2 - 128 + player * 128 + 8
+            if score is None:
+                continue
+            left = WIDTH // 2 - 128 + player * 128 + 8 if len(self.players) > 1 else WIDTH // 2 - 52
             mine = self.place(player)
             first = max(1, min(mine - 3, len(names) + 1 - TABLE_ROWS), RANKS - climbed)  # the place in the top row
             self.text.write(screen, f"PLAYER{player + 1}", left + 8, 30, colors)
@@ -255,6 +272,7 @@ class EndingScene:
     def place(self, player: int) -> int:
         """Where a player stands among all the scores."""
         mine, other = self.scores[player], self.scores[1 - player]
+        other = -1 if other is None else other
         return 1 + sum(score >= mine for score in self.ranking) + (other > mine or other == mine and player == 1)
 
     @staticmethod
@@ -269,7 +287,7 @@ class EndingScene:
             size = max(0.15, 1 - time / 8)
             ship = pygame.transform.scale(self.ship, (int(80 * size), int(32 * size)))
             screen.blit(ship, (int(300 - time * 34), int(52 - time * 5)))
-        if time > 31:
+        if time > 31 and len(self.players) > 1:
             x, y = 330 - (time - 31) * 8, 70 - (time - 31) * 12
             screen.blit(self.balloon, (int(x), int(y)))
             screen.blit(self.rider, (int(x) - 4, int(y) + 28))

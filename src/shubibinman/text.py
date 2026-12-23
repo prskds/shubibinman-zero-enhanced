@@ -15,7 +15,7 @@ FACES = ((0x05, 0x06, 0x1C, 0x1E), (0x3B, 0x3C, 0x3D, 0x3E))  # Raita, Azuki: TL
 PLACE_TILES = (0x4D, 0x4E)  # "place" in Japanese
 WHITE = ((72, 72, 72), (176, 176, 176), (255, 255, 255))
 GOLD = ((80, 56, 0), (200, 150, 40), (255, 224, 110))
-FACE_COLORS = (((90, 30, 40), (240, 150, 130), (255, 235, 230)), ((200, 40, 70), (250, 160, 150), (255, 240, 235)))
+FACE_COLORS = (((90, 30, 40), (240, 150, 130), (255, 235, 230)), ((232, 44, 72), (252, 206, 192), (92, 22, 24)))
 
 
 class TextPainter:
@@ -53,5 +53,9 @@ class TextPainter:
                 x += 8
 
     def face(self, screen: pygame.Surface, hero: int, x: int, y: int) -> None:
-        for i, tile in enumerate(FACES[hero]):
-            screen.blit(self._tile(tile, FACE_COLORS[hero]), (x + i % 2 * 8, y + i // 2 * 8))
+        key = "face", hero
+        if key not in self._cache:  # in one piece, so that its HD picture has no seams
+            face = self._cache[key] = pygame.Surface((16, 16), pygame.SRCALPHA)
+            for i, tile in enumerate(FACES[hero]):
+                face.blit(self._tile(tile, FACE_COLORS[hero]), (i % 2 * 8, i // 2 * 8))
+        screen.blit(self._cache[key], (x, y))

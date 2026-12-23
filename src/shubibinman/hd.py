@@ -201,7 +201,7 @@ class ArtBook:
         large = pygame.image.frombytes(pixels, (width * FACTOR, height * FACTOR), "P")
         clear = next(c for c in ((255, 0, 255), (254, 0, 255), (253, 0, 255)) if c not in colors)
         large.set_palette([clear, *colors])
-        if 0 in numbers:
+        if 0 in pixels:
             large.set_colorkey(0)
         return pygame.transform.flip(large, bool(turn & 1), bool(turn & 2)) if turn else large
 

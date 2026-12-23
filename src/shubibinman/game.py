@@ -18,6 +18,8 @@ class GameScene:
         self.opening = OpeningScene(rom) if level is None else None
         self.title: TitleScene | None = None
         self.game = None if level is None else DemoScene(rom, level)
+        if self.game:  # begins like a game from the title: with what is told before the level, and nobody playing by itself
+            self.game.start(two_players=False)
         self.ending: EndingScene | None = None
         self.from_title = level is None
         self.second: frozenset[str] = frozenset()  # the second player's buttons

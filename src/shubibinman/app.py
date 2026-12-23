@@ -41,16 +41,24 @@ class BootScene:
             screen.blit(self.font.render(line, False, (240, 240, 240)), (16, 16 + i * 16))
 
 
-def run(rom: Rom, max_frames: int | None = None, scene_type=BootScene, **options) -> int:
+def open_window(desktop: tuple[int, int], full: bool) -> pygame.Surface:
+    pygame.mouse.set_visible(not full)
+    if full:
+        return pygame.display.set_mode(desktop, pygame.FULLSCREEN)
+    large = desktop[0] >= SCREEN[0] * SCALE and desktop[1] >= SCREEN[1] * SCALE + 80  # title and task bar
+    scale = SCALE if large else SMALL_SCALE
+    return pygame.display.set_mode((SCREEN[0] * scale, SCREEN[1] * scale), pygame.RESIZABLE)
+
+
+def run(rom: Rom, max_frames: int | None = None, scene_type=BootScene, windowed: bool = False, **options) -> int:
     """Run until the window closes; return the number of game frames simulated."""
     pygame.mixer.pre_init(RATE, -16, 2, 512)
     pygame.init()
     player = Player(rom, PROJECT_ROOT / "extracted" / "sound") if hasattr(scene_type, "song") else None
     try:
-        width, height = pygame.display.get_desktop_sizes()[0]
-        large = width >= SCREEN[0] * SCALE and height >= SCREEN[1] * SCALE + 80  # title and task bar
-        scale = SCALE if large else SMALL_SCALE
-        window = pygame.display.set_mode((SCREEN[0] * scale, SCREEN[1] * scale), pygame.RESIZABLE)
+        desktop = pygame.display.get_desktop_sizes()[0]
+        full = hasattr(scene_type, "song") and not windowed  # the game itself
+        window = open_window(desktop, full)
         pygame.display.set_caption("Shubibinman Zero")
         screen = pygame.Surface(SCREEN)
         hd_screen = HdScreen(SCREEN, load_book())
@@ -73,6 +81,12 @@ def run(rom: Rom, max_frames: int | None = None, scene_type=BootScene, **options
                     hd = not hd
                 if can_hd and event.type == pygame.KEYDOWN and event.key == pygame.K_t:
                     language.english = not language.english
+                if event.type == pygame.KEYDOWN and (
+                    event.key == pygame.K_F11 or event.key == pygame.K_RETURN and event.mod & pygame.KMOD_ALT
+                ):
+                    full = not full
+                    window = open_window(desktop, full)
+                    continue
                 controls.event(event)
             pending = min(pending + clock.tick(120) * FPS / 1000, MAX_CATCH_UP)
             while pending >= 1:

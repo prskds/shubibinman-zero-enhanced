@@ -49,7 +49,7 @@ LEVEL_1 = (
     Area("road", 40, 44, (56, 384)),
     Area("building", 41, 45, (72, 448), floor_line=198, song=3),
     Area("framework", 42, 46, (56, 448), floor_line=198, song=3),
-    Area("boss", 123, 46, (48, 384), right=448, boss=Boss, clears=True, floor_line=198, song=5),
+    Area("boss", 123, 46, (48, 384), right=448, boss=Boss, clears=True, floor_line=198, song=12),
 )
 
 LEVEL_2 = (

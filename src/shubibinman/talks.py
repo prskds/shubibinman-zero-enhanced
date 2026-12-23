@@ -23,6 +23,8 @@ BOTH_HEROES = 3  # what the scripts ask for to see who is there: 1 Raita, 2 Azuk
 WHO_IS_THERE = 0x7FEF4E
 END, NEW_LINE, CLEAR, PLACE = 0x8196, 0x5C6E, 0x5C6C, 0x5C63
 MOST_STEPS, MOST_VISITS = 6000, 40
+ASKS_TO_SKIP = 0xCC5ADC
+PLAYS_SONG = 0x81D5  # counted from 1 there
 
 
 class Language:
@@ -41,6 +43,7 @@ class Say:
     pause: int  # frames to wait afterwards
     speed: int  # frames for each character
     at: int = 0  # where the text is, which is what the English goes by
+    song: int | None = None  # what plays meanwhile; None: no change so far
 
     def shown_lines(self) -> tuple:
         """The lines in the chosen language: strings in English, tuples of characters in Japanese."""
@@ -79,7 +82,7 @@ class Script:
     def _run(self, at: int, heroes: int) -> None:
         memory = {WHO_IS_THERE: heroes}
         numbers, back, visits = [0, 0, 0, 0], [], {}
-        face, speed = None, 4
+        face, speed, song = None, 4, None
         for _ in range(MOST_STEPS):
             command = self._word(at)
             if command == 0x073A:
@@ -103,9 +106,12 @@ class Script:
                 last = self.said[-1]
                 self.said[-1] = replace(last, pause=last.pause + self._word(at + 2))
             elif command == 0x0DBB:
+                if at == PLAYS_SONG:
+                    song = numbers[0] - 1
                 numbers[0] = 0
             elif command == 0x0E6A:
-                after = self._word(at + (14 if stuck else 12))
+                skipping = self._where(at + 2) == ASKS_TO_SKIP  # has anybody pressed a button to leave the scene out?
+                after = self._word(at + (14 if stuck != skipping else 12))
             elif command in (0x100E, 0x1033):
                 where, value = self._where(at + 4), self._word(at + 2)
                 memory[where] = value if command == 0x100E else memory.get(where, 0) + value & 0xFFFF
@@ -126,10 +132,12 @@ class Script:
                 after = self._word(at + 6)
             elif command == 0x07E1:
                 face = self._word(at + 2)
+            elif command == 0x0772:
+                face = None
             elif command == 0x0AC1:
                 speed = self._word(at + 2)
             elif command == 0x0ADD:
-                self.said.append(Say(face, self._text(self._word(at + 2)), 0, speed, self._word(at + 2)))
+                self.said.append(Say(face, self._text(self._word(at + 2)), 0, speed, self._word(at + 2), song))
             at = after
 
     def _where(self, at: int) -> int:
@@ -222,8 +230,8 @@ class TalkPainter:
             self._faces[at] = self._picture(FONT_BANK + tiles, 4, 32, 4, decode_palette(self.data, COLOR_BANK + colors))
         return self._faces[at]
 
-    def draw(self, screen, say: Say, shown: int) -> None:
-        left, top = (screen.get_width() - self.WIDTH) // 2, 40
+    def draw(self, screen, say: Say, shown: int, top: int = 40) -> None:
+        left = (screen.get_width() - self.WIDTH) // 2
         screen.fill(self.FRAME, (left, top, self.WIDTH, self.HEIGHT))
         screen.fill(self.BACK, (left + 1, top + 1, self.WIDTH - 2, self.HEIGHT - 2))
         if say.face is not None:
@@ -246,8 +254,8 @@ class Talk:
 
     SHORTEST, LONGEST = 40, 120  # frames a text stays when all of it is there; the original goes on after 15 to 460
 
-    def __init__(self, data: bytes, start: int, place: int | None = None) -> None:
-        self.said = Script(data, start).said
+    def __init__(self, data: bytes, start: int, place: int | None = None, heroes: int = BOTH_HEROES) -> None:
+        self.said = Script(data, start, heroes).said
         self.place = place  # the map it happens on, if not the present one
         self.number, self.time = 0, 0
 
@@ -258,6 +266,10 @@ class Talk:
     @property
     def say(self) -> Say:
         return self.said[self.number]
+
+    @property
+    def song(self) -> int | None:
+        return self.said[min(self.number, len(self.said) - 1)].song if self.said else None
 
     @property
     def shown(self) -> int:

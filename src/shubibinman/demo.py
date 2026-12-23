@@ -23,11 +23,12 @@ from .movers import KINDS
 from .museum import Door, MuseumPainter, Post
 from .palace import PalacePainter
 from .placements import placements
+from .prologue import Prologue
 from .planner import at_exit
 from .rom import Rom
 from .sprites import HERO_PALETTE, SpriteSet
 from .stages import LayerRenderer, layer_infos, load_layer
-from .talks import AFTER, BEFORE, BETWEEN, VIEWS, Talk, TalkPainter
+from .talks import AFTER, BEFORE, BOTH_HEROES, BETWEEN, VIEWS, Talk, TalkPainter
 from .text import GOLD, WHITE, TextPainter
 from .tiles import decode_palette
 from .viewer import frame_surface
@@ -50,6 +51,7 @@ START_WORD = (24, 130)  # the frames START is shown in, counted from arriving
 TALK_AT = 40  # frames after a boss has gone
 CLEAR_FRAMES = 240 + TALK_AT
 MIDDLE_FRAMES = 60  # PLACEHOLDER: before moving on from a boss in the middle of a level
+ABSENT = -1  # in place of the frames since a hero blew up: not in this game
 CREDITS, CREDITS_FOR_TWO = 3, 2  # ROM 0x52B2-0x52E9
 COUNT_FROM, COUNT_FRAMES = 10, 60  # CONTINUE counts down once a second
 PARTNER_COUNT = 5  # our rule: the computer's hero comes back by itself, free, at this count
@@ -114,6 +116,7 @@ class DemoScene:
         self.time = 0
         self.sounds: list[str] = []  # what was heard on this frame
         self.two_players = False
+        self.solo = False  # one hero alone; the game playing itself has two
         self.second: frozenset[str] = frozenset()  # what the second player holds
         self.finished = False  # game over, or past the last level
         self.won: tuple[int, int] | None = None  # the scores of a game played to the end
@@ -123,8 +126,10 @@ class DemoScene:
         """Play from the title screen. Buttons still held from there do not count as pressed."""
         self.playing_itself = False
         self.two_players = two_players
+        self.solo = not two_players
         self.credits = CREDITS_FOR_TWO if two_players else CREDITS
         self.previous = held
+        self.new_game(self.area.level)
 
     def new_game(self, level: int = 1) -> None:
         self.scores = [0, 0]
@@ -140,6 +145,8 @@ class DemoScene:
         """The music for this moment."""
         if self.over:
             return OVER_SONG
+        if self.talks and self.talks[0].song is not None:
+            return self.talks[0].song
         return CLEAR_SONG if self.cleared > TALK_AT and self.area.clears else self.area.song
 
     @property
@@ -174,6 +181,8 @@ class DemoScene:
             hero.health, hero.most = left, most
         self.footing = [(hero.x, hero.y) for hero in self.heroes]  # where each last stood safely
         self.out = [0, 0]  # frames since each hero blew up; 0 is alive
+        if self.solo:
+            self.out[1 - self.leader] = ABSENT
         self.refill = [0, 0]  # life still to be filled in after continuing
         self.items: list[Item] = []
         self.popups: list[Popup] = []
@@ -211,9 +220,12 @@ class DemoScene:
         self.talks: list[Talk] = []  # still to come before the area begins
         self.told = False  # what is said when the boss is beaten
         if not self.playing_itself:
-            self.talks = [Talk(self.data, *talk) for talk in BETWEEN.get(area.name, ())]
+            who = self.who
+            self.talks = [Talk(self.data, *talk, heroes=who) for talk in BETWEEN.get(area.name, ())]
+            if self.number == 0:
+                self.talks.append(Prologue(self.data, who, self._renderer, self.painter, self.effect_painter))
             if area.name in BEFORE:
-                self.talks.append(Talk(self.data, BEFORE[area.name]))
+                self.talks.append(Talk(self.data, BEFORE[area.name], heroes=who))
 
     def update(self, held: frozenset[str]) -> None:
         self.world.view_top = self.camera[1]
@@ -223,6 +235,7 @@ class DemoScene:
         self.time += 1
         if held and self.playing_itself:
             self.playing_itself = False
+            self.solo = True
             if not held & {"L", "R"}:  # a player starts from the beginning
                 self.new_game(self.first_level)
                 return
@@ -232,6 +245,7 @@ class DemoScene:
             return
         if self.talks and not self.over and (self.talks[0].place is not None or self.arrived > FADE_FRAMES):
             self.talks[0].update(pressed)
+            self.sounds += getattr(self.talks[0], "sounds", ())
             if self.talks[0].done:
                 self.talks.pop(0)
             return
@@ -246,7 +260,7 @@ class DemoScene:
                 if self.over:
                     self.new_game(self.area.level)
                 elif self.number + 1 == len(AREAS):
-                    self.won = self.scores[0], self.scores[1]
+                    self.won = tuple(None if out == ABSENT else score for score, out in zip(self.scores, self.out))
                     self.new_game()
                 else:
                     self.enter(self.number + 1)
@@ -259,7 +273,9 @@ class DemoScene:
         if pressed & {"L", "R"}:
             self.enter(self.number + (1 if "R" in pressed else -1))
             return
-        if "select" in pressed and not any(self.out) and not self.two_players:
+        if "select" in pressed and self.solo and not self.out[self.leader] and not self.heroes[self.leader]._hurt:
+            self._change_hero()
+        elif "select" in pressed and not any(self.out) and not self.two_players:
             self.leader = 1 - self.leader
         self._move_heroes(held)
         self._fight()
@@ -276,7 +292,7 @@ class DemoScene:
                 self.scores = [score if out else score + paid for score, out in zip(self.scores, self.out)]
                 if self.cleared == TALK_AT and not self.told and not self.playing_itself and self.area.name in AFTER:
                     self.told = True
-                    self.talks.append(Talk(self.data, AFTER[self.area.name]))
+                    self.talks.append(Talk(self.data, AFTER[self.area.name], heroes=self.who))
                     return
             if not self.bonus and self.cleared > (CLEAR_FRAMES if self.area.clears else MIDDLE_FRAMES):
                 self.leaving = 1
@@ -324,6 +340,8 @@ class DemoScene:
     def _count_down(self, start: bool) -> None:
         """Heroes with no life left blow up and wait to continue."""
         for number, hero in enumerate(self.heroes):
+            if self.out[number] == ABSENT:
+                continue
             leading = number == self.leader
             if self.refill[number]:
                 step = min(REFILL_SPEED, self.refill[number])
@@ -347,6 +365,26 @@ class DemoScene:
                 self.credits -= 1
                 self.scores[number] += 1  # the original marks a continue in the last digit
                 self._return(number)
+
+    @property
+    def who(self) -> int:
+        """Who is there, as the scripts ask for it: 1 Raita, 2 Azuki, 3 both."""
+        return 1 + self.leader if self.solo else BOTH_HEROES
+
+    def _change_hero(self) -> None:
+        """Playing alone, the other hero goes on in the same place, with the same life and score: our own."""
+        old, new = self.leader, 1 - self.leader
+        before, after = self.heroes[old], self.heroes[new]
+        self._place(after, before.x, before.y)
+        after.grounded, after.speed_y, after.facing = before.grounded, before.speed_y, before.facing
+        after.health, after.most, after.safe = before.health, before.most, before.safe
+        for values in (self.most, self.refill, self.footing):
+            values[new] = values[old]
+        self.refill[old] = 0
+        self.scores[new], self.scores[old] = self.scores[old], 0
+        self.names[new], self.names[old] = self.names[old], ("", 0)
+        self.out[new], self.out[old] = 0, ABSENT
+        self.leader = new
 
     def count(self, number: int) -> int:
         """What CONTINUE shows for a hero who is out."""
@@ -630,6 +668,9 @@ class DemoScene:
 
     def draw(self, screen: pygame.Surface) -> None:
         talk = self.talks[0] if self.talks else None
+        if isinstance(talk, Prologue):
+            talk.draw(screen, self.talk_painter)
+            return
         if talk and talk.place is not None:
             screen.fill((0, 0, 0))
             place = self._renderer(talk.place)
@@ -692,6 +733,8 @@ class DemoScene:
 
     def _draw_status(self, screen: pygame.Surface) -> None:
         for number, (hero, x) in enumerate(zip(self.heroes, (16, WIDTH - 116))):
+            if self.out[number] == ABSENT:
+                continue
             self.text.face(screen, number, x, 8)
             self.text.write(screen, f"{self.scores[number]:6}", x + 14, 1)
             screen.fill((255, 255, 255), (x + 19, 10, hero.most + 5, 13))

@@ -592,6 +592,7 @@ class RomGraphicsTests(unittest.TestCase):
         scene.enter(0)
         scene.update(frozenset({"right"}))
         self.assertFalse(scene.playing_itself)
+        scene.talks = []
         scene.update(frozenset())
         scene.update(frozenset({"R"}))
         self.assertEqual(scene.number, 1)
@@ -678,6 +679,8 @@ class LosingTests(unittest.TestCase):
             scene.update(frozenset())
         scene.update(frozenset({"right"}))
         self.assertEqual((scene.playing_itself, scene.heroes[0].x), (False, areas.LEVEL_1[0].start[0]))
+        scene.talks = []
+        scene.update(frozenset())
         scene.update(frozenset({"start"}))
         x = scene.heroes[0].x
         for _ in range(30):
@@ -1548,9 +1551,22 @@ class TitleTests(unittest.TestCase):
             self.assertIsNone(play.title)
             self.assertEqual((play.two_players, play.game.playing_itself, play.game.area.level), (two, False, 1))
 
+    def test_starting_at_a_level_begins_with_its_story(self):
+        play = game.GameScene(self.rom, 3)
+        self.assertEqual((play.game.area.level, play.game.playing_itself), (3, False))
+        self.assertTrue(play.game.talks)
+        for _ in range(3000):
+            play.update(frozenset({"start"}) if play.game.time % 30 == 0 else frozenset())
+            if not play.game.talks:
+                break
+        before = play.game.heroes[0].x
+        self.wait(play, 60)
+        self.assertEqual(play.game.heroes[0].x, before)
+
     def test_second_player_moves_the_other_hero_only(self):
         play = game.GameScene(self.rom, 1)
         play.game.start(two_players=True)
+        play.game.talks = []
         self.wait(play, 40)
         before = [hero.x for hero in play.game.heroes]
         play.second = frozenset({"right"})
@@ -1608,6 +1624,7 @@ class AppTests(unittest.TestCase):
                     if frame == at:
                         pygame.event.post(pygame.event.Event(kind, key=key))
                 super().update(held)
+                self.talks = []  # the scene before the level
                 who = self.heroes[0]
                 seen.append((who.x, who.y, who.swing, self.playing_itself))
 
@@ -1622,6 +1639,74 @@ for _number, _area in enumerate(areas.AREAS):
     if _area.level > 3:
         setattr(RomGraphicsTests, f"test_area_{_number}_plays_itself",
                 lambda self, number=_number: self.check_area_plays_itself(number))
+
+
+@unittest.skipUnless(HAS_ROM, "needs the ROM")
+class OnePlayerTests(unittest.TestCase):
+    def game(self, two=False, level=1):
+        play = game.GameScene(rom.load(), level)
+        if two:
+            play.game.start(two_players=True)
+        return play
+
+    def test_the_street_burns_before_level_1(self):
+        for two in (True, False):
+            play = self.game(two)
+            screen, seen, frames = hd.HdScreen(app.SCREEN), set(), 0
+            while play.game.talks:
+                scene = play.game.talks[0]
+                seen.add(scene.text)
+                play.update(frozenset())
+                if frames % 50 == 0:
+                    play.draw(screen)
+                frames += 1
+                self.assertLess(frames, 60 * 45)
+            self.assertEqual(len(seen - {0}), 11 if two else 10)
+            self.assertTrue(scene.changed)
+
+    def test_the_prologue_can_be_skipped(self):
+        play = self.game()
+        play.update(frozenset())
+        play.update(frozenset({"start"}))
+        self.assertFalse(play.game.talks)
+
+    def test_one_player_has_no_partner(self):
+        play = self.game()
+        play.game.talks = []
+        scene, screen = play.game, pygame.Surface(app.SCREEN)
+        for i in range(300):
+            play.update(frozenset({"right"}))
+            scene.heroes[0].health = scene.heroes[0].most
+        play.draw(screen)
+        self.assertEqual((scene.playing, scene.out[1], scene.scores[1]), ([scene.heroes[0]], demo.ABSENT, 0))
+        scene.enter(1)
+        self.assertEqual(scene.playing, [scene.heroes[0]])
+
+    def test_changing_hero_keeps_place_life_and_score(self):
+        play = self.game()
+        scene = play.game
+        scene.talks = []
+        for _ in range(60):
+            play.update(frozenset())
+        old = scene.heroes[0]
+        old.health, scene.scores = 9, [1230, 0]
+        play.update(frozenset({"select"}))
+        new = scene.heroes[1]
+        self.assertEqual((scene.playing, new.health, new.x, scene.scores), ([new], 9, old.x, [0, 1230]))
+        self.assertEqual(scene.who, 2)
+
+    def test_a_lone_hero_reaches_the_end_of_the_ending(self):
+        from shubibinman import ending
+
+        for scores in ((1000, None), (None, 1000)):
+            scene, screen = ending.EndingScene(rom.load(), scores), hd.HdScreen(app.SCREEN)
+            for i in range(60 * 200):
+                scene.update(frozenset())
+                if i % 100 == 0:
+                    scene.draw(screen)
+                if scene.done:
+                    break
+            self.assertTrue(scene.done and scene.talk.done)
 
 
 class EndingTests(unittest.TestCase):

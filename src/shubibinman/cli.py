@@ -34,7 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rom", type=Path, help="ROM path (default: search the project)")
     sub = parser.add_subparsers(dest="command")
     play = sub.add_parser("play", help="play (default), from the title screen")
-    play.add_argument("level", type=int, choices=range(1, 7), nargs="?", help="start here instead of at the title screen")
+    parser.add_argument("--window", action="store_true", help="start in a window instead of full screen")
+    play.add_argument("level", type=int, choices=range(1, 7), nargs="?", help="skip the opening and title, and start a game at this level")
     sub.add_parser("export", help="save all decoded graphics as PNGs in extracted/")
     sub.add_parser("info", help="identify and verify the ROM")
     sheet = sub.add_parser("tiles", help="save raw ROM data as a tile sheet PNG")
@@ -79,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
             from .app import run
             from .game import GameScene
 
-            run(rom, scene_type=GameScene, level=getattr(args, "level", None))
+            run(rom, scene_type=GameScene, windowed=args.window, level=getattr(args, "level", None))
     except (rom_module.RomError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
