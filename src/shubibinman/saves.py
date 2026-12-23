@@ -38,6 +38,18 @@ def _right(state) -> bool:
     )
 
 
+def write_whole(file: Path, words: str) -> bool:
+    """The old file stays whole until the new one is written."""
+    new = file.with_suffix(".new")
+    try:
+        file.parent.mkdir(exist_ok=True)
+        new.write_text(words, encoding="utf-8")
+        os.replace(new, file)
+    except OSError:
+        return False
+    return True
+
+
 class Saves:
     def __init__(self, folder: Path = FOLDER) -> None:
         self.folder = folder
@@ -53,15 +65,7 @@ class Saves:
         return state if _right(state) else None
 
     def save(self, place: int, state: dict) -> bool:
-        """The old file stays whole until the new one is written."""
-        new = self._file(place).with_suffix(".new")
-        try:
-            self.folder.mkdir(exist_ok=True)
-            new.write_text(json.dumps({"version": VERSION, **state}), encoding="utf-8")
-            os.replace(new, self._file(place))
-        except OSError:
-            return False
-        return True
+        return write_whole(self._file(place), json.dumps({"version": VERSION, **state}))
 
     @staticmethod
     def describe(state: dict | None) -> str:

@@ -4,6 +4,7 @@ import sys
 import textwrap
 import json
 import math
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -1337,6 +1338,7 @@ class ControlsTests(unittest.TestCase):
     def setUp(self):
         import pygame
 
+        pygame.init()  # keys have no names before
         self.pygame, self.controls = pygame, controls.Controls()
 
     def send(self, kind, **what):
@@ -1359,6 +1361,94 @@ class ControlsTests(unittest.TestCase):
 
         self.controls.pads[0] = Pad()
         self.assertEqual(self.controls.frame(), {"Y", "right", "down"})
+
+    def choose(self, player, device, action, kind, **what):
+        self.controls.wait_for(player, device, action)
+        self.assertTrue(self.controls.catch(self.pygame.event.Event(kind, **what)))
+
+    def test_a_new_key_swaps_with_whatever_had_it(self):
+        pg, mine = self.pygame, self.controls
+        self.choose(0, "keyboard", "B", pg.KEYDOWN, key=pg.K_a)  # jump on what was attack
+        self.send(pg.KEYDOWN, key=pg.K_a)
+        self.assertEqual(mine.frame(), {"B"})
+        self.send(pg.KEYUP, key=pg.K_a)
+        self.send(pg.KEYDOWN, key=pg.K_z)
+        self.assertEqual(mine.frame(), {"Y"})
+        self.send(pg.KEYDOWN, key=pg.K_SPACE)
+        self.assertEqual(mine.frame(), {"Y"})
+        self.choose(1, "keyboard", "left", pg.KEYDOWN, key=pg.K_LEFT)  # from the other player
+        self.assertEqual((mine.names(0, "keyboard", "left"), mine.names(1, "keyboard", "left")), ("J", "ARROW LEFT"))
+        self.assertTrue(mine._right(mine.chosen))
+
+    def test_any_row_of_changes_leaves_every_button_with_a_key(self):
+        chance, pg = random.Random(3), self.pygame
+        keys = [*controls.KEYS, *controls.SECOND_KEYS, pg.K_c, pg.K_v]
+        for _ in range(600):
+            player = chance.randrange(2)
+            button = chance.choice(controls.ACTIONS[player])[1]
+            if chance.random() < 0.5:
+                self.choose(player, "keyboard", button, pg.KEYDOWN, key=chance.choice(keys))
+            else:
+                self.choose(player, "gamepad", button, pg.JOYBUTTONDOWN, instance_id=0, button=chance.randrange(12))
+            self.assertTrue(self.controls._right(self.controls.chosen))
+
+    def test_keys_of_the_game_itself_and_esc_are_not_taken(self):
+        pg, before = self.pygame, [dict(player["keyboard"]) for player in self.controls.chosen]
+        self.choose(0, "keyboard", "B", pg.KEYDOWN, key=pg.K_m)
+        self.assertEqual(self.controls.message, "M IS TAKEN BY THE GAME")
+        self.assertTrue(self.controls.waiting)
+        self.assertTrue(self.controls.catch(pg.event.Event(pg.KEYDOWN, key=pg.K_ESCAPE)))
+        self.assertIsNone(self.controls.waiting)
+        self.assertEqual([player["keyboard"] for player in self.controls.chosen], before)
+
+    def test_choices_are_kept_and_a_damaged_file_does_no_harm(self):
+        pg = self.pygame
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "saves" / "controls.json"
+            self.controls = controls.Controls(file)
+            self.choose(1, "keyboard", "Y", pg.KEYDOWN, key=pg.K_c)
+            self.choose(0, "gamepad", "B", pg.JOYAXISMOTION, instance_id=0, axis=5, value=0.9)
+            later = controls.Controls(file)
+            self.assertEqual(later.chosen, self.controls.chosen)
+            self.assertEqual((later.names(1, "keyboard", "Y"), later.names(0, "gamepad", "B")), ("C", "RT"))
+            whole = json.loads(file.read_text())
+            for damage in ({"version": 9}, {"players": []}, {"players": [{}, {}]}, {"players": 3}, {"swapped": 1},
+                           {"players": [whole["players"][0]] * 2}, {"players": [{**whole["players"][0], "gamepad": {"b": "B"}}, whole["players"][1]]}):
+                file.write_text(json.dumps({**whole, **damage}))
+                self.assertEqual(controls.Controls(file).chosen, controls.Controls().chosen, damage)
+            file.write_text("[")
+            self.assertEqual(controls.Controls(file).chosen, controls.Controls().chosen)
+
+    def test_two_gamepads_have_their_own_buttons_and_change_places(self):
+        class Pad:
+            get_numbuttons, get_numaxes, get_numhats = lambda s: 12, lambda s: 0, lambda s: 0
+            down = 0
+
+            def get_button(self, number):
+                return number == self.down
+
+        pg, mine = self.pygame, self.controls
+        mine.pads, mine.two = {0: Pad(), 1: Pad()}, True
+        self.choose(1, "gamepad", "Y", pg.JOYBUTTONDOWN, instance_id=1, button=0)
+        self.assertEqual((mine.second(), mine.frame()), (set(), set()))  # the button that was chosen is still down
+        mine.pads[0].down = mine.pads[1].down = 11
+        mine.frame()
+        mine.pads[0].down = mine.pads[1].down = 0
+        self.assertEqual((mine.frame(), mine.second()), ({"B"}, {"Y"}))
+        mine.pads[1].down = 11
+        mine.swapped = True
+        self.assertEqual((mine.frame(), mine.second()), (set(), {"Y"}))
+
+    def test_the_menu_can_always_be_used(self):
+        pg = self.pygame
+        self.choose(0, "keyboard", "B", pg.KEYDOWN, key=pg.K_UP)
+        self.controls.menu(True)
+        self.send(pg.KEYDOWN, key=pg.K_UP)
+        self.assertEqual(self.controls.frame(), {"up"})
+        self.controls.menu(False)
+        self.assertEqual(self.controls.frame(), set())  # nobody jumps when it closes
+        self.send(pg.KEYDOWN, key=pg.K_UP)
+        self.assertEqual(self.controls.frame(), {"B"})
 
 
 class SoundTests(unittest.TestCase):
@@ -1874,6 +1964,28 @@ class MenuTests(unittest.TestCase):
         file.write_text("{")
         self.assertIsNone(self.saves.load(0))
         self.assertIsNone(self.saves.load(1))
+
+    def test_a_key_is_changed_in_the_menu(self):
+        import pygame
+
+        play = game.GameScene(rom.load(), 1, self.saves)
+        play.escape()
+        self.press(play, "down", "down", "down", "B")  # LOAD GAME is left out, as there is none
+        self.assertIsNone(play.menu)  # that was TITLE SCREEN
+        play.escape()
+        self.press(play, "down", "B", "B")
+        self.assertEqual(play.menu.page, "PLAYER 1 KEYBOARD")
+        self.press(play, "down", "down", "down", "down", "B")
+        self.assertEqual(play.menu.lines[4][0].split(), ["JUMP", "..."])
+        play.controls.catch(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_c))
+        self.assertEqual(play.menu.lines[4][0].split(), ["JUMP", "C"])
+        play.escape()
+        self.assertEqual(play.menu.lines[play.menu.at][0], "PLAYER 1 KEYBOARD")
+        self.press(play, "down", "B", "B")
+        self.assertEqual(play.menu.note, "NO GAMEPAD IS CONNECTED")
+        play.escape()
+        self.press(play, *["down"] * 4, "B", "B")  # RESET, and again
+        self.assertEqual(play.controls.chosen, controls.Controls().chosen)
 
     def test_quit_title_and_the_button_that_chose(self):
         play = game.GameScene(rom.load(), 1, self.saves)

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pygame
 
-from .controls import Controls
+from .controls import Controls, players_controls
 from .hd import FACTOR, HdScreen, load_book
 from .rom import PROJECT_ROOT, Rom
 from .talks import language
@@ -66,11 +66,15 @@ def run(rom: Rom, max_frames: int | None = None, scene_type=BootScene, windowed:
         can_hd = hd
         scene = scene_type(rom, **options)
         clock = pygame.time.Clock()
-        controls = Controls()
+        controls = players_controls() if hasattr(scene, "controls") else Controls()
+        if hasattr(scene, "controls"):
+            scene.controls = controls  # its menu can change them
         pending = 0.0
         frames = 0
         while max_frames is None or frames < max_frames:
             for event in pygame.event.get():
+                if controls.catch(event):  # a new key or button for something
+                    continue
                 escape = event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
                 if event.type == pygame.QUIT or escape and not hasattr(scene, "escape"):
                     return frames
@@ -95,6 +99,7 @@ def run(rom: Rom, max_frames: int | None = None, scene_type=BootScene, windowed:
             pending = min(pending + clock.tick(120) * FPS / 1000, MAX_CATCH_UP)
             while pending >= 1:
                 controls.two = getattr(scene, "two_players", False)
+                controls.menu(getattr(scene, "menu", None) is not None)
                 if hasattr(scene, "second"):
                     scene.second = controls.second()
                 scene.update(controls.frame())

@@ -33,10 +33,14 @@ What you will see:
 4. **The ending**, the staff roll, and your score's place in the ranking.
 
 `py run.py play 3` skips the opening and the title and starts a one-player game at level 3 (any level from 1 to 6).
-Esc opens a menu where you can save and load (three places), go back to the title, or quit. A saved game goes on from the
+Esc opens a menu where you can save and load (three places), change the controls, go back to the title, or quit. A saved game goes on from the
 beginning of the area you were in, with your score, life and credits. Saved games are kept in `saves/`.
 
 ## Controls
+
+Every key and gamepad button below can be changed for each player: Esc, then CONTROLS. Choose a line, then press the new key or
+button. If something else had it, the two change places. SWAP GAMEPADS decides who has which gamepad, and RESET ALL CONTROLS
+brings back what is listed here. Your choices are kept in `saves/`.
 
 | | Keyboard | Gamepad (Xbox layout) | Second player's keys |
 |---|---|---|---|
@@ -51,9 +55,10 @@ beginning of the area you were in, with your score, life and credits. Saved game
 | Second player joins a one-player game (takes a credit) | | Start on another gamepad | U |
 | Previous / next area | Q / W | LB / RB | |
 
-With two players, the gamepad connected last belongs to the second player.
+With two players, the gamepad connected last belongs to the second player, unless you swap them. The stick always moves.
 
 M turns the sound off and on, H the HD graphics. R switches between the remixed music and the console's own sound. T switches the talks between English and Japanese. Esc opens the menu.
+These keys and F11 cannot be given to a player.
 The game starts full screen; F11 or Alt+Enter switches to a window and back, and `py run.py --window` starts in one.
 In a talk, jump or attack hurries the text along.
 

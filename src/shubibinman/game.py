@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pygame
 
+from .controls import Controls
 from .demo import DemoScene
 from .ending import EndingScene
 from .menu import GO_ON, QUIT, TITLE, Menu
@@ -22,6 +23,7 @@ class GameScene:
         self.rom = rom
         self.saves = saves or Saves()
         self.menu: Menu | None = None
+        self.controls = Controls()
         self.text = TextPainter(rom.data)
         self.held: frozenset[str] = frozenset()
         self.used: frozenset[str] = frozenset()  # still held from the menu; does not count until let go
@@ -50,7 +52,7 @@ class GameScene:
     def escape(self) -> None:
         """Esc opens the menu, goes a page back in it, and closes it."""
         if self.menu is None:
-            self.menu = Menu(self.saves, None if self.opening or self.title or self.ending else self.game.state, self.held)
+            self.menu = Menu(self.saves, None if self.opening or self.title or self.ending else self.game.state, self.held, self.controls)
         elif not self.menu.back():
             self._close()
 

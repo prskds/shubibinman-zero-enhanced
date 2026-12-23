@@ -953,7 +953,7 @@ class DemoScene:
         elif self.playing_itself:
             message = "DEMO - PRESS A KEY TO PLAY"
         elif self.arrived < 480:
-            message = "Z JUMP  A ATTACK  H HD  T LANGUAGE"
+            message = "ESC MENU  H HD  T LANGUAGE"
         else:
             return
         self.text.write(screen, message, 8, 214)
