@@ -27,6 +27,7 @@ from .planner import at_exit
 from .rom import Rom
 from .sprites import HERO_PALETTE, SpriteSet
 from .stages import LayerRenderer, layer_infos, load_layer
+from .talks import AFTER, AT_THE_END, BEFORE, BETWEEN, VIEWS, Talk, TalkPainter
 from .text import GOLD, WHITE, TextPainter
 from .tiles import decode_palette
 from .viewer import frame_surface
@@ -44,7 +45,8 @@ WAKE_MARGIN = 32  # enemies of the list come to life this far outside the pictur
 FADE_FRAMES = 24
 WATER_BLUE, WATER_DEPTH = 200, 150  # by eye from video B, 635 s
 START_WORD = (24, 130)  # the frames START is shown in, counted from arriving
-CLEAR_FRAMES = 240
+TALK_AT = 40  # frames after a boss has gone
+CLEAR_FRAMES = 240 + TALK_AT
 MIDDLE_FRAMES = 60  # PLACEHOLDER: before moving on from a boss in the middle of a level
 CREDITS = 2  # what video B shows; the number at the very start was not checked
 COUNT_FROM, COUNT_FRAMES = 10, 60  # CONTINUE counts down once a second
@@ -90,6 +92,7 @@ class DemoScene:
         self.data = rom.data
         self.maps = {info.map: info for _, info in layer_infos(rom.data)}
         self.painter = SpritePainter(rom.data)
+        self.talk_painter = TalkPainter(self.data)
         self.effect_painter = EffectPainter(rom.data)
         self.boss_painter = BossPainter(rom.data)
         self.text = TextPainter(rom.data)
@@ -130,7 +133,7 @@ class DemoScene:
         """The music for this moment."""
         if self.over:
             return OVER_SONG
-        return CLEAR_SONG if self.cleared and self.area.clears else self.area.song
+        return CLEAR_SONG if self.cleared > TALK_AT and self.area.clears else self.area.song
 
     @property
     def playing(self) -> list[Hero]:
@@ -197,6 +200,12 @@ class DemoScene:
         self.arrived = 0  # frames since entering
         self.leaving = 0  # frames of fading out so far
         self.cleared = 0  # frames since the boss fell apart
+        self.talks: list[Talk] = []  # still to come before the area begins
+        self.told = False  # what is said when the boss is beaten
+        if not self.playing_itself:
+            self.talks = [Talk(self.data, *talk) for talk in BETWEEN.get(area.name, ())]
+            if area.name in BEFORE:
+                self.talks.append(Talk(self.data, BEFORE[area.name]))
 
     def update(self, held: frozenset[str]) -> None:
         self.world.view_top = self.camera[1]
@@ -209,14 +218,23 @@ class DemoScene:
             if not held & {"L", "R"}:  # a player starts from the beginning
                 self.new_game(self.first_level)
                 return
-        if "start" in pressed and not (self.over or self.leaving or self.out[self.leader]):
+        if "start" in pressed and not (self.talks or self.over or self.leaving or self.out[self.leader]):
             self.paused = not self.paused  # our own; not seen in the videos
         if self.paused:
             return
+        if self.talks and not self.over and (self.talks[0].place is not None or self.arrived > FADE_FRAMES):
+            self.talks[0].update(pressed)
+            if self.talks[0].done:
+                self.talks.pop(0)
+            return
         self.arrived += 1
+        if self.talks and not self.over:  # nobody moves before it is over
+            return
         self.world.clock += 1
         if self.leaving:
             self.leaving += 1
+            if self.leaving == FADE_FRAMES and self.number + 1 == len(AREAS) and not (self.over or self.playing_itself):
+                self.talks = [Talk(self.data, *talk) for talk in AT_THE_END]
             if self.leaving > FADE_FRAMES:
                 self.finished = bool(self.over) or self.number + 1 == len(AREAS)
                 if self.over:
@@ -246,6 +264,10 @@ class DemoScene:
         if self.area.boss:
             if all(e.state == "gone" for e in self.enemies if e.is_boss) and not self.out[self.leader]:
                 self.cleared += 1
+                if self.cleared == TALK_AT and not self.told and not self.playing_itself and self.area.name in AFTER:
+                    self.told = True
+                    self.talks.append(Talk(self.data, AFTER[self.area.name]))
+                    return
             if self.cleared > (CLEAR_FRAMES if self.area.clears else MIDDLE_FRAMES):
                 self.leaving = 1
         elif not self.out[self.leader] and self._at_end(self.heroes[self.leader]):
@@ -578,6 +600,17 @@ class DemoScene:
         self.camera[1] += max(-speed, min(speed, target - y))
 
     def draw(self, screen: pygame.Surface) -> None:
+        talk = self.talks[0] if self.talks else None
+        if talk and talk.place is not None:
+            screen.fill((0, 0, 0))
+            place = self._renderer(talk.place)
+            place.draw(screen, *VIEWS.get(talk.place, (0, 0)))
+        else:
+            self._draw_scene(screen)
+        if talk and not talk.done and (talk.place is not None or self.arrived > FADE_FRAMES):
+            self.talk_painter.draw(screen, talk.say, talk.shown)
+
+    def _draw_scene(self, screen: pygame.Surface) -> None:
         left, top = self.camera
         if self.time % 2 and any(getattr(enemy, "shakes", False) for enemy in self.enemies):
             left += SHAKE
@@ -659,9 +692,9 @@ class DemoScene:
                 screen.fill((255, 240, 190), (61, y - 1, boss.bar_width + 2, 9))
                 screen.fill((0, 0, 0), (62, y, boss.bar_width, 7))
                 screen.fill((255, 190, 40), (62, y + 1, int(boss.bar_width * boss.bar), 5))
-        if START_WORD[0] <= self.arrived < START_WORD[1]:
+        if not self.talks and START_WORD[0] <= self.arrived < START_WORD[1]:
             self.text.word(screen, "START", 76)
-        if self.cleared and self.area.clears:
+        if self.cleared > TALK_AT and self.area.clears:
             self.text.word(screen, "STAGE CLEAR", 76)
         if self.over:
             self.text.word(screen, "GAME OVER", 76)
@@ -674,7 +707,7 @@ class DemoScene:
         elif self.playing_itself:
             message = "DEMO - PRESS A KEY TO PLAY"
         elif self.arrived < 480:
-            message = "Z JUMP  A ATTACK  H HD  ENTER PAUSE"
+            message = "Z JUMP  A ATTACK  H HD  T LANGUAGE"
         else:
             return
         self.text.write(screen, message, 8, 214)

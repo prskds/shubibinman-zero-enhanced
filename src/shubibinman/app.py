@@ -6,6 +6,7 @@ import pygame
 from .controls import Controls
 from .hd import FACTOR, HdScreen, load_book
 from .rom import PROJECT_ROOT, Rom
+from .talks import language
 from .sound import RATE, Player
 
 SCREEN = (400, 224)  # widescreen, about 16:9; the original shows 256x224
@@ -70,6 +71,8 @@ def run(rom: Rom, max_frames: int | None = None, scene_type=BootScene, **options
                     player.mute()
                 if can_hd and event.type == pygame.KEYDOWN and event.key == pygame.K_h:
                     hd = not hd
+                if can_hd and event.type == pygame.KEYDOWN and event.key == pygame.K_t:
+                    language.english = not language.english
                 controls.event(event)
             pending = min(pending + clock.tick(120) * FPS / 1000, MAX_CATCH_UP)
             while pending >= 1:

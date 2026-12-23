@@ -9,7 +9,10 @@ import pygame
 
 from .app import SCREEN
 from .blocks import read_block
+from .english import TITLE
 from .rom import Rom
+from .talks import language
+from .text import TextPainter
 from .tiles import decode_tile
 
 SKYLINE_BLOCK, MENU_BLOCK, HEROES_BLOCK, LOGO_BLOCK = 197, 200, 212, 215
@@ -21,6 +24,7 @@ DIM, DIM_FRAMES = 64, 16  # the menu takes this much light from everything behin
 IDLE_FRAMES = 1800  # PLACEHOLDER: then the game shows itself
 WIDTH, HEIGHT = SCREEN
 MIDDLE = (WIDTH - 256) // 2  # the original is 256 wide: logo and texts stay in the middle
+NAME_MIDDLE, NAME_TOP = 150, 134  # the English name; the original has none
 RIGHT = WIDTH - 256  # and the heroes at the right edge, which cuts them off
 
 # (row, column, first tile, tiles), in squares of 8 pixels
@@ -157,6 +161,7 @@ GLOW = (  # the sky behind it, every 8 lines
 class TitlePainter:
     def __init__(self, data: bytes) -> None:
         logo, menu = read_block(data, LOGO_BLOCK), read_block(data, MENU_BLOCK)
+        self.text = TextPainter(data)
         self.sky = self.skyline(data)
         self.heroes = self._assemble(read_block(data, HEROES_BLOCK), HEROES, HERO_COLORS)
         self.logo = self._assemble(logo, LOGO, LOGO_COLORS)
@@ -264,6 +269,9 @@ class TitleScene:
             screen.fill((dim, dim, dim), special_flags=pygame.BLEND_RGB_SUB)
         screen.blit(painter.logo, (MIDDLE, 0))
         screen.blit(painter.copyright, (MIDDLE, 0))
+        if language.english and not self.menu:
+            for line, name in enumerate(TITLE):
+                painter.text.write(screen, name, NAME_MIDDLE - len(name) * 4, NAME_TOP + line * 12)
         if self.menu:
             screen.blit(painter.window, (MIDDLE, 0))
             for number, (lit, unlit) in enumerate(painter.choices):

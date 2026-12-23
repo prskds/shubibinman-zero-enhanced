@@ -18,7 +18,7 @@ or 2PLAYERS. Left alone for half a minute, it plays itself until you press a key
 the staff roll.
 
 Where enemies stand, how strong they are, how the bosses fight and how platforms and traps move follow the rules found in
-the ROM. Still missing: the talks with the bosses, the score table after the staff roll, and some of the heroes' moves,
+the ROM. The story is told in English, in a new translation; T switches to the original Japanese. Still missing: the score table after the staff roll, and some of the heroes' moves,
 the joint attacks among them. A few sounds are guesses.
 
 ## Playing
@@ -44,6 +44,7 @@ connected. Shift does not swap heroes then.
 H turns the HD graphics off and on. They are in `hd/`, which is not part of this repository; without those files the game shows the original ones enlarged. `py tools/hd_collect.py`
 and then `py tools/hd_build.py` make them from your ROM, all but the redrawn heroes and enemies.
 Enter pauses, and continues when you run out of life, as long as there are credits. M turns the sound off and on.
+T changes the talks between English and Japanese. During a talk, jump or attack hurries it along and Enter skips it.
 Songs are made from the ROM the first time they are needed (a few seconds) and kept in `extracted/sound/`.
 
 On a gamepad (Xbox layout) A jumps, X attacks, Start pauses, Back swaps hero, and LB and RB change area.

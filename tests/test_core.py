@@ -1,13 +1,19 @@
 import os
 import struct
 import sys
+import textwrap
 import unittest
 from pathlib import Path
 
 os.environ["SDL_VIDEODRIVER"] = os.environ["SDL_AUDIODRIVER"] = "dummy"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from shubibinman import app, cave, contact, fortress, palace, game, opening, areas, blocks, boss, controls, demo, effects, enemies, forest, hd, hero, items, movers, museum, placements, planner, rom, sound, sprites, stages, title, viewer
+from shubibinman import (
+    app, areas, blocks, boss, cave, contact, controls, demo, effects, enemies, english, forest, fortress, game, hd, hero, items,
+    movers, museum, opening, palace, placements, planner, rom, sound, sprites, stages, talks, text, title, viewer,
+)
+import pygame
+
 from shubibinman.tiles import decode_color, decode_palette, decode_tile
 
 
@@ -766,6 +772,77 @@ class MuseumTests(unittest.TestCase):
                 part.update(200, 192, self.world)
         self.assertEqual({part.state for part in (octopus, *octopus.helpers)}, {"gone"})
 
+
+
+@unittest.skipUnless(HAS_ROM, "needs the ROM")
+class TalkTests(unittest.TestCase):
+    def setUp(self):
+        self.data = rom.load().data
+
+    def test_every_talk_runs_to_its_end_and_can_be_drawn(self):
+        starts = [*talks.BEFORE.values(), *talks.AFTER.values(), *(start for start, _ in talks.AT_THE_END)]
+        starts += [start for several in talks.BETWEEN.values() for start, _ in several]
+        painter = talks.TalkPainter(self.data)
+        for start in starts:
+            for heroes in (1, 2, 3):
+                script = talks.Script(self.data, start, heroes)
+                self.assertTrue(script.finished, (hex(start), heroes))
+            self.assertTrue(script.said, hex(start))
+            for say in script.said:
+                self.assertIsNotNone(say.face)
+                self.assertLessEqual(len(say.lines), talks.LINES)
+                self.assertIn(say.at, english.TALKS)
+                for line in say.lines:
+                    self.assertLessEqual(len(line), talks.COLUMNS)
+                    self.assertTrue(all(painter.letter(code) for code in line))
+
+    def test_areas_named_in_the_talks_exist(self):
+        names = {area.name for area in areas.AREAS}
+        self.assertLessEqual({*talks.BEFORE, *talks.AFTER, *talks.BETWEEN}, names)
+        self.assertLessEqual(set(talks.AFTER), {area.name for area in areas.AREAS if area.boss})
+
+    def test_the_english_fits_the_window_and_its_letters(self):
+        writer = text.TextPainter(self.data)
+        for line in english.TALKS.values():
+            self.assertLessEqual(len(textwrap.wrap(line, talks.ENGLISH_COLUMNS)), talks.ENGLISH_LINES, line)
+            for letter in set(line.upper()) - {" "}:
+                picture = pygame.Surface((8, 8))
+                writer.write(picture, letter, 0, 0)
+                self.assertTrue(any(picture.get_at((x, y))[0] for x in range(8) for y in range(8)), (letter, line))
+
+    def test_the_language_can_be_changed(self):
+        say = talks.Talk(self.data, talks.BEFORE["boss"]).say
+        try:
+            self.assertIsInstance(say.shown_lines()[0], str)
+            talks.language.english = False
+            self.assertEqual(say.shown_lines(), say.lines)
+        finally:
+            talks.language.english = True
+
+    def test_a_talk_hurries_and_can_be_left_out(self):
+        talk = talks.Talk(self.data, talks.BEFORE["boss"])
+        talk.update(frozenset({"Y"}))
+        self.assertGreaterEqual(talk.shown, sum(map(len, talk.say.shown_lines())))
+        talk.update(frozenset({"Y"}))
+        self.assertEqual(talk.number, 1)
+        talk.update(frozenset({"start"}))
+        self.assertTrue(talk.done)
+
+    def test_nobody_moves_during_a_talk_and_the_demo_has_none(self):
+        scene = demo.DemoScene(rom.load())
+        number = next(i for i, area in enumerate(areas.AREAS) if area.name == "roof")
+        scene.enter(number)
+        self.assertEqual(scene.talks, [])
+        scene.playing_itself = False
+        scene.enter(number)
+        before = scene.heroes[0].x, scene.enemies[0].x, scene.enemies[0].y
+        for _ in range(100):
+            scene.update(frozenset({"right"}))
+        self.assertEqual((scene.heroes[0].x, scene.enemies[0].x, scene.enemies[0].y), before)
+        scene.update(frozenset({"start"}))
+        for _ in range(30):
+            scene.update(frozenset({"right"}))
+        self.assertGreater(scene.heroes[0].x, before[0])
 
 
 class ContactTests(unittest.TestCase):

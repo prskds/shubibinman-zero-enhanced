@@ -201,7 +201,7 @@ Order: museum hall (map 53), storage (54), great hall with a fighter (128), aqua
 | Octopus | comes up for about 2.5 s at a time, at different places; necks 45-75 px high rise from splashes and spit |
 
 Placeholders: the bosses' speeds and pauses, how the fighter picks his moves, and that hitting a neck hurts the octopus. The
-small sparks in the tunnels were the balls of fire (below). The talks before the bosses are missing.
+small sparks in the tunnels were the balls of fire (below). The talks are under "Talks".
 
 While looking for the octopus's palette, one search ran over the whole ROM, so also over the sound program's bytes
 (`0xD0000`-`0xD1498`) and other code, reading them only as colours. It found nothing there that was used; later searches
@@ -227,7 +227,7 @@ background goes with 132 and 134 is by eye. The front layers all use palettes `0
 | The twins | set `0x1E091`: robot 0-4 and 14-19, bird 5-10, hurt 11-13, hound 20-26. Palettes `0x2A297` (NIN1, fitted: error 13, next 56) and `0x2A2B7` (NIN2, the next one; by eye) |
 | Their bombs | block 25 `0A`, bursts `00`-`08`, NIN1's palette. Dropped by the bird (1143.9-1144.9 s) |
 
-The talks with the bosses are missing, and so are the
+The talks are under "Talks". Missing are the
 little round walkers in block 7 (`00`-`07`, `20`-`25`), which no list places anywhere.
 
 Our own rules: the computer's hero loses nothing by falling and does not weigh down logs.
@@ -281,7 +281,7 @@ Times of single things are in the class descriptions of `cave.py`, `palace.py` a
   train 3 (0.43/0.21), palace 2 (0.26-0.34, often not the best, but its title is "Dan's Palace"), all of the fortress 11
   (0.56/0.41, 0.45/0.24, 0.40/0.25), Kage 13 (0.33/0.30, 0.39/0.35), big bosses 12 (0.44/0.34, 0.48/0.23), escape 8 (0.47/0.41).
   Unclear: 14 for the last two bosses, 12 for Galko and Meke.
-- The talks are left out. How bosses, platforms and traps work is under "Rules read from the ROM's code".
+- How bosses, platforms and traps work is under "Rules read from the ROM's code".
 
 ## Ending
 2478-2646 s: the harbour (map 124 before map 147, glow measured at 2490 s), then the staff roll in the first street (map 122 before 127).
@@ -364,7 +364,7 @@ them 20 x 30; they are in the classes.
 
 Pictures made of loose tiles are lists of four bytes per tile: x, y, number, flags (`0x1604`). Sines come from the table at `0x18F99`.
 
-**Not in the port yet.** 35 scripts, most likely the talks, begin at `0xB9785`; the code that starts them is at `0x26B8E`-`0x27169`. More
+**Not in the port yet.**
 blows of the heroes: rising attack (`0x181B5`), Azuki's dash (`0x18219`), 100 and 110 (`0x181A1`, `0x18205`), joint attack (`0x1824B`).
 
 **Bosses' health**: YUNOHE 1030 (`0x2469E`), fighter in the museum 2000 (`0x1413A`), octopus 2000 (`0x15865`), twins 1400 each
@@ -398,6 +398,19 @@ Table `0x1D151`, names `0x28001` + 32 each. A coin found that way becomes a red 
 cells of life (`0x13D66`). They pop up at 5, vanish after 300 frames, blinking for the last 90. AKADEN gives one cell, else 500 points; KURODEN
 all, else 2000. All 29 with their points and pictures are in `items.py`; those of level 6 are drawn from block 12, not checked
 against block 11, which has other pictures at the same tiles.
+
+## Talks (ROM code and data)
+- 35 scripts lie in bank 0xB from `0xB9785`; the code that starts each is at `0x26B8E`-`0x27169`. Which area each belongs to follows from
+  the scene that starts it and the map that scene loads. The tables in `talks.py` hold the result. Two scripts, at the very beginning
+  (`0xB9785`) and the very end (`0xBD76F`), and one in level 6 (`0xBBDA6`) say nothing.
+- A script is a row of commands, each a word and its arguments: show a portrait, type a text, wait, jump, call, compare, and orders to the
+  characters to walk or pose. The port follows the talk and leaves the walking out.
+- Text is Shift-JIS, two lines of up to 13 characters. The lettering is at `0xCAEF0`: pairs of a character (without its top bit) and the
+  distance to its picture, 64 bytes of 16x16 in 2 bits, 207 of them.
+- A portrait is described by five bytes: where its tiles are in bank 0xC (4x4, 4 bits), the bank, where its colours are in bank 1.
+- Ours: the window's look and place, how long a finished text stays (40 to 120 frames, or until a button is pressed), the
+  part of the map seen in the scenes between areas, and the English in `english.py`, a new translation from the Japanese. "Cyber Citizens"
+  stands for *kaizou chounin*, a "remodelled townsperson", itself a pun on *kaizou choujin*, a "remodelled superhuman".
 
 ## Lettering (data block 1, 2-bit tiles)
 Tiles `00`-`3F` follow ASCII from the space, with a few replaced by symbols. Portraits for the life bars are
