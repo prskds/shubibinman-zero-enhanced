@@ -50,7 +50,9 @@ class GameScene:
         return [] if self.menu else self.scene.sounds
 
     def escape(self) -> None:
-        """Esc opens the menu, goes a page back in it, and closes it."""
+        """Esc opens the menu, goes a page back in it, and closes it. On the title it leaves the choice of a hero first."""
+        if self.menu is None and self.scene is self.title and self.title.back():
+            return
         if self.menu is None:
             self.menu = Menu(self.saves, None if self.opening or self.title or self.ending else self.game.state, self.held, self.controls)
         elif not self.menu.back():
@@ -91,7 +93,7 @@ class GameScene:
             self.title.update(held | self.second)
             if self.title.done:
                 self.game = DemoScene(self.rom)
-                self.game.start(two_players=self.title.choice == 1, held=held)
+                self.game.start(two_players=self.title.choice == 1, held=held, hero=self.title.hero)
                 self.title = None
             elif self.title.idle > IDLE_FRAMES:
                 self.game, self.title = DemoScene(self.rom), None

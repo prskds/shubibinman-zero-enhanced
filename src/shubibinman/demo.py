@@ -128,12 +128,12 @@ class DemoScene:
         self.won: tuple[int, int] | None = None  # the scores of a game played to the end
         self.new_game(level)
 
-    def start(self, two_players: bool, held: frozenset[str] = frozenset()) -> None:
-        """Play from the title screen. Buttons still held from there do not count as pressed."""
+    def start(self, two_players: bool, held: frozenset[str] = frozenset(), hero: int = 0) -> None:
+        """Play from the title screen; a single player as this hero. Buttons still held from there do not count as pressed."""
         self.playing_itself = False
         self.two_players = two_players
         self.solo = not two_players
-        self.leader = self.first = 0
+        self.leader = self.first = hero if self.solo else 0
         self.credits = CREDITS_FOR_TWO if two_players else CREDITS
         self.previous = held
         self.new_game(self.area.level)
@@ -213,7 +213,7 @@ class DemoScene:
         self.heights = view_heights(self.data, area.map)
         x, y = area.start
         health = [hero.health or hero.most for hero in self.heroes] or [HEALTH, HEALTH]
-        self.heroes = [Hero(RAITA, x, y), Hero(AZUKI, self._beside(x, y), y)]
+        self.heroes = [Hero(RAITA, x, y), Hero(AZUKI, x if self.solo and self.leader == 1 else self._beside(x, y), y)]
         for hero, left, most in zip(self.heroes, health, self.most):  # life carries over, as in the video
             hero.health, hero.most = left, most
         self.footing = [(hero.x, hero.y) for hero in self.heroes]  # where each last stood safely

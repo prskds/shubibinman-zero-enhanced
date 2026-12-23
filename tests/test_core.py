@@ -1795,7 +1795,9 @@ class TitleTests(unittest.TestCase):
         self.assertEqual((scene.choice, lit), (1, title.CHOICE_BLINK))
 
     def test_one_and_two_players(self):
-        for moves, two in ((), False), (("down",), True), (("down", "up"), False):
+        for moves, two, hero in (
+            (("start",), False, 0), (("start", "down"), False, 1), (("down",), True, 0), (("down", "up", "start"), False, 0),
+        ):
             play = self.at_title()
             self.wait(play, 30)
             for button in ("start", *moves, "start"):
@@ -1803,6 +1805,36 @@ class TitleTests(unittest.TestCase):
             self.wait(play, title.FLASH_FRAMES + title.FADE_OUT + 5)
             self.assertIsNone(play.title)
             self.assertEqual((play.two_players, play.game.playing_itself, play.game.area.level), (two, False, 1))
+            self.assertEqual((play.game.leader, play.game.first, play.game.out), (hero, hero, [0, 0] if two else [
+                demo.ABSENT if number != hero else 0 for number in (0, 1)]))
+
+    def test_esc_goes_back_from_the_heroes_to_the_players(self):
+        play = self.at_title()
+        self.wait(play, 30)
+        for button in ("start", "start", "down"):
+            self.press(play, button)
+        self.assertEqual((play.title.asking, play.title.hero, play.title.choice), (True, 1, 0))
+        play.escape()
+        self.assertEqual((play.title.asking, play.menu), (False, None))
+        play.escape()
+        self.assertIsNotNone(play.menu)
+
+    def test_azuki_alone_plays_is_saved_and_can_be_joined(self):
+        play = game.GameScene(self.rom, 1)
+        play.game.start(two_players=False, hero=1)
+        self.assertEqual(play.game.who, 2)  # the story is hers
+        play.game.talks = []
+        self.wait(play, 40)
+        x = play.game.heroes[1].x
+        for _ in range(30):
+            play.update(frozenset({"right"}))
+        self.assertGreater(play.game.heroes[1].x, x + 20)
+        later = demo.DemoScene(self.rom)
+        later.go_on(play.game.state)
+        self.assertEqual((later.leader, later.first, later.out), (1, 1, [demo.ABSENT, 0]))
+        play.second = frozenset({"start"})
+        play.update(frozenset())
+        self.assertEqual((play.game.two_players, play.game.out, play.game.first), (True, [0, 0], 1))
 
     def test_starting_at_a_level_begins_with_its_story(self):
         play = game.GameScene(self.rom, 3)

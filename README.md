@@ -27,7 +27,7 @@ These commands are for Windows; elsewhere, use `python3` instead of `py`. Only o
 What you will see:
 
 1. **The opening**, just under a minute long. Any button skips it.
-2. **The title screen.** Press Enter, then choose 1PLAYER (you alone, starting as Raita) or 2PLAYERS (Raita and Azuki together). If you leave the
+2. **The title screen.** Press Enter, then choose 1PLAYER (you alone, as Raita or Azuki: you are asked next, and Esc goes back) or 2PLAYERS (both together). If you leave the
    title alone for half a minute, the game plays itself; any button brings the title back.
 3. **Six levels**, with story scenes before level 1, between levels, and before and after bosses. Enter skips one.
 4. **The ending**, the staff roll, and your score's place in the ranking.

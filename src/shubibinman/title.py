@@ -50,6 +50,7 @@ CHOICES = (  # lit and unlit
     (((21, 11, 120, 8),), ((21, 11, 112, 8),)),
 )
 WINDOW = (17, 9, 7, 12)  # row, column, height, width
+HEROES_AT, NAMES = (MIDDLE + 88, 148), ("RAITA", "AZUKI")  # our own choice, in the same window
 WINDOW_TILE = 144  # five tiles wide and four high, the inner ones empty
 
 LOGO_COLORS = {
@@ -63,6 +64,7 @@ TEXT_COLORS = {
 }
 CHOICE_COLORS = {1: (0, 8, 16), 5: (140, 206, 231), 6: (222, 255, 255)}
 UNLIT_COLORS = {1: (0, 8, 16), 2: (24, 74, 115), 3: (49, 99, 132)}
+LIT, UNLIT = tuple(CHOICE_COLORS.values()), tuple(UNLIT_COLORS.values())  # the same for the small letters
 SIDE_COLORS = {1: (0, 0, 8), 2: (74, 222, 255), 5: (8, 74, 132), 6: (41, 90, 148), 9: (74, 222, 255), 14: (49, 148, 239)}
 EDGE_COLORS = {1: (0, 0, 8), 2: (66, 239, 156), 5: (8, 74, 132), 6: (66, 156, 189), 9: (24, 181, 123), 14: (0, 107, 90)}
 HERO_COLORS = {
@@ -227,6 +229,8 @@ class TitleScene:
         self.menu = 0  # frames since the menu opened; 0 is closed
         self.blink = 0  # frames since the choice last changed
         self.choice = 0  # 0 is one player, 1 is two
+        self.asking = False  # which hero a single player wants
+        self.hero = 0  # 0 is Raita, 1 is Azuki
         self.chosen = 0  # frames since choosing
         self.idle = 0
 
@@ -248,13 +252,26 @@ class TitleScene:
             self.menu += 1
             self.blink += 1
             if pressed & {"up", "down", "select"}:
-                self.choice = 1 - self.choice
+                if self.asking:
+                    self.hero = 1 - self.hero
+                else:
+                    self.choice = 1 - self.choice
                 self.blink = 0  # shown lit at once
             elif pressed & {"start", "A", "B", "X", "Y"}:
-                self.chosen = 1
+                if self.choice == 0 and not self.asking:
+                    self.asking, self.blink = True, 0
+                else:
+                    self.chosen = 1
+
+    def back(self) -> bool:
+        """From the heroes to the number of players. False if that is not where we are."""
+        if not self.asking or self.chosen:
+            return False
+        self.asking, self.blink = False, 0
+        return True
 
     def _lit(self, number: int) -> bool:
-        if number != self.choice:
+        if number != (self.hero if self.asking else self.choice):
             return False
         if self.chosen:
             return self.chosen // FLASH % 2 == 0
@@ -274,8 +291,14 @@ class TitleScene:
                 painter.text.write(screen, name, NAME_MIDDLE - len(name) * 4, NAME_TOP + line * 12)
         if self.menu:
             screen.blit(painter.window, (MIDDLE, 0))
-            for number, (lit, unlit) in enumerate(painter.choices):
-                screen.blit(lit if self._lit(number) else unlit, (MIDDLE, 0))
+            if self.asking:
+                x, y = HEROES_AT
+                for number, name in enumerate(NAMES):
+                    painter.text.face(screen, number, x, y + number * 18)
+                    painter.text.write(screen, name, x + 24, y + 4 + number * 18, LIT if self._lit(number) else UNLIT)
+            else:
+                for number, (lit, unlit) in enumerate(painter.choices):
+                    screen.blit(lit if self._lit(number) else unlit, (MIDDLE, 0))
         elif self.time // BLINK % 2:
             screen.blit(painter.press_start, (MIDDLE, 0))
         light = min(self.time * 255 // FADE_IN, 255)
