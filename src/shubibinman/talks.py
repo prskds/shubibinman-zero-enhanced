@@ -178,7 +178,7 @@ BETWEEN = {  # on the way to an area, somewhere else: script, map
     "palace": ((0xAE82, LABORATORY), (0xAF5B, HARBOUR)), "machine room": ((0xB39A, HIDEOUT),), "hull": ((0xC05F, HARBOUR),),
     "reactor": ((0xC70A, CORRIDOR),), "iron face": ((0xCD59, DECK),),
 }
-AT_THE_END = ((0xD086, HARBOUR),)
+AT_THE_END = 0xD086  # in the ending
 
 
 class TalkPainter:

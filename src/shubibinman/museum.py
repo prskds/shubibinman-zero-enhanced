@@ -23,7 +23,7 @@ OCTOPUS_FIGURES = 0x1DA46
 
 class Dinosaur(Enemy):
     """Walks up to a hero, stops, and breathes fire that dies down a short way in front of it (ROM 0x0A9AD-0x0AC7B)."""
-
+    worth = 700
     full = 600  # ROM 0x0A8BF
     sprites, palette = DINOSAUR, DINOSAUR_PALETTE
     HURT, FLYING, LYING = 8, 6, 9
@@ -106,7 +106,7 @@ class Idol(Enemy):
 
 class Pot(Enemy):
     """Comes up out of a metal plate in the floor and spits bubbles."""
-
+    worth = 300
     painter = "museum"
     box = (-10, 20, -32, 32)
     PERIOD, SHUT_FRAMES, SPIT_AFTER = 102, 51, 30  # ROM 0x0AFC0-0x0B006, whether anybody is near or not
@@ -188,6 +188,7 @@ class BossBase:
     """What the scene needs to know about a boss."""
 
     is_boss, white, striking, fist = True, False, False, None
+    worth = 0  # points for whoever beats it; most give something to both heroes instead, see demo.py
     name, bar_width = "", 83
     health = full = 1
     BAR_FRAMES = 75
@@ -288,7 +289,7 @@ class Ninja(Fighter):
 
     The translation in video B calls him Kagemaru.
     """
-
+    worth = 3000
     name = "KAGE"
     sprites, palette = NINJA, NINJA_PALETTE
     full = 2000  # ROM 0x1413A
@@ -301,11 +302,13 @@ class Ninja(Fighter):
     WIND = ((33, 5), (35, 2), (33, 4))
     LUNGE, LUNGE_SPEED, LUNGE_SLOW, RECOVER_FRAMES = 34, 5.0, 0.25, 8
     strikes = ((27, -20),)
+    LUNGES_OFF = True  # at an edge, with a hero below: strikes and flies off it (ROM 0x1435F), or just runs on
 
     def __init__(self, x: float, y: float) -> None:
         super().__init__(x, y)
         self.pace = 0.0  # how fast he keeps moving in the air
         self.kick = False  # jumps again off the wall behind him
+        self.seeks = False  # turns to a hero when he has landed
         self.tried: float | None = None  # where he last leapt from: he does not try twice
 
     @property
@@ -339,6 +342,9 @@ class Ninja(Fighter):
             self.pace, self.speed_y = self.speed_x, 0.0
             self._enter("leap")
         elif self.state == "land":
+            if self.seeks:
+                self._face(gap)
+                self.seeks = False
             if self.time >= length(self.LAND):
                 self.speed_x = 0.0
                 self._enter("run")
@@ -389,11 +395,13 @@ class Ninja(Fighter):
         ahead, below, above = gap * self.facing > 0, height > 20, height < -20
         touching, fresh = world.blocked(self.x + self.facing * 3, self.y), self.tried != self.x
         if ahead and below and not self._wall(world, 22):
-            self._enter("wind")  # and off the edge he goes
+            self.seeks = True
+            if self.LUNGES_OFF:
+                self._enter("wind")
         elif ahead and not below and fresh:
             self._jump(self.SHORT_SPEED if touching and not above else self.LEAP_SPEED)
         elif not ahead and below and not touching:
-            pass  # runs on and drops off
+            self.seeks = True
         elif not ahead and above and fresh:
             self.facing = -self.facing
             if world.kind(self.x - self.facing * 22, self.y - 8) == SOLID:
@@ -508,7 +516,7 @@ class Neck:
     ANGLES, SHOT_SPEED = (72, 79, 86, 93), 2.0
     PICTURES = {DRAGON: 0xAC, DRILL: 0x124, SIGN: 0x16C}
     HURT_PICTURES = {DRAGON: 0xFC, DRILL: 0x154, SIGN: 0x18C}
-    scores = True
+    worth = 1000
 
     def __init__(self, boss: Octopus, way: int) -> None:
         self.boss, self.facing = boss, way

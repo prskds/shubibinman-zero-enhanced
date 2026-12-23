@@ -12,6 +12,7 @@ MISSING = frozenset(range(0x02, 0x07)) | {0x1C, 0x1E} | frozenset(range(0x3B, 0x
 # (first tile, number of tiles) of the parts of each word; they are two tiles high
 WORDS = {"START": ((0x80, 7),), "STAGE CLEAR": ((0x80, 4), (0x87, 3), (0xA6, 8)), "GAME OVER": ((0x8A, 6), (0xA0, 6))}
 FACES = ((0x05, 0x06, 0x1C, 0x1E), (0x3B, 0x3C, 0x3D, 0x3E))  # Raita, Azuki: TL TR BL BR
+PLACE_TILES = (0x4D, 0x4E)  # "place" in Japanese
 WHITE = ((72, 72, 72), (176, 176, 176), (255, 255, 255))
 GOLD = ((80, 56, 0), (200, 150, 40), (255, 224, 110))
 FACE_COLORS = (((90, 30, 40), (240, 150, 130), (255, 235, 230)), ((200, 40, 70), (250, 160, 150), (255, 240, 235)))
@@ -37,6 +38,10 @@ class TextPainter:
             tile = ord(character) - FIRST_CHARACTER
             if 0 < tile < 0x40 and tile not in MISSING:
                 screen.blit(self._tile(tile, colors), (x + i * 8, y))
+
+    def tiles_at(self, screen: pygame.Surface, tiles: tuple[int, ...], x: int, y: int) -> None:
+        for i, tile in enumerate(tiles):
+            screen.blit(self._tile(tile, WHITE), (x + i * 8, y))
 
     def word(self, screen: pygame.Surface, word: str, y: int) -> None:
         """One of the big words, centred."""

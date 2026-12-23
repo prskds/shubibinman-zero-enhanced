@@ -121,8 +121,8 @@ and position). Positions are good to about 1 px. Source: 44.0-46.2 s, 46.6-48.1 
 | Landing | frame 2 for 3 frames, no movement |
 | Raita punch | 25 for 5 frames, 26 for about 6 |
 | Azuki slash | 25 for 3, 26 for 8; second press 27 for 9, 28 for 5 |
-| Raita air kick | 35 for about 6 |
-| Azuki air slash | 38 for 9, 39 until landing, then 29 for 5 |
+| Raita air kick | 35 |
+| Azuki dash in the air | 38 for 9, 39 until landing, then 29 for 5 |
 | Raita charge | 36 36 44 repeating for about 10 frames, 45, then 46 47 47 36 repeating; release 38 |
 | Stand | frame 0, still (seen during dialogue, 236.3-237.2 s, both heroes) |
 | Top falling speed | 8 px per frame, held for several frames (Raita, 87.0-87.15 s) |
@@ -250,9 +250,9 @@ Source: https://www.youtube.com/watch?v=qS3NMDGt5NY (original Japanese version),
   30 s, going back to the title after the game, and the second player's keys. The scenes before it are in `opening.py` (the maker's logo of 1994 is not in this ROM, so it starts at the skyline).
 
 ## HD graphics
-H switches it. Two files, both kept out of git and of no use without the ROM, as they only hold differences (`hd.py`):
+H switches it. Two patches, of no use without the ROM, as they only hold differences and no colours (`hd.py`):
 - `hd/heroes.patch`: all 107 hero frames, redrawn by an image model from the originals and brought back to the original palette.
-- `hd/everything.patch`: enemies, bosses, scenery, effects, items, lettering, title, opening and ending (4803 pictures). The people and
+- `hd/everything.patch`: enemies, bosses, scenery, effects, items, lettering, title, opening and ending (5457 pictures). The people and
   robots among the enemies and bosses (245 frames) are redrawn by an image model like the heroes: `tools/hd_redrawn.py` turns the
   sheets in `extracted/hd/` back into pixels of the original colours, and `hd_build.py` puts them over its own. What is built from
   single tiles (fish, pots, octopus, dragon, the first and the last boss) and all the rest is computed: each picture is doubled along its edges, then every pixel gets a colour of that picture or the middle of two of them.
@@ -364,17 +364,58 @@ them 20 x 30; they are in the classes.
 
 Pictures made of loose tiles are lists of four bytes per tile: x, y, number, flags (`0x1604`). Sines come from the table at `0x18F99`.
 
-**Not in the port yet.**
-blows of the heroes: rising attack (`0x181B5`), Azuki's dash (`0x18219`), 100 and 110 (`0x181A1`, `0x18205`), joint attack (`0x1824B`).
-
 **Bosses' health**: YUNOHE 1030 (`0x2469E`), fighter in the museum 2000 (`0x1413A`), octopus 2000 (`0x15865`), twins 1400 each
 (`0x161B2`, `0x1621D`), Kage 2500 (`0x149CF`), Master 1800 (`0x169C4`), Meke 2400 (`0x17369`), Galko's pillars 2000 each (`0x2445C`),
 capsule 2000 (`0x23AE4`), iron face 1000 (`0x252A3`), last boss 4000 (`0x25BDA`).
 
 **Heroes.** Four cells of life (`0x5271`), one more and all refilled at 50,000, 150,000, 250,000, 350,000 and 450,000 points
 (`0x18255`, `0x3721`). Every blow and every fall costs one cell. What their blows take (`0x1816F`-`0x1824B`): Raita's row 60, 60, 88,
-365, kick in the air 90; Azuki 40, second press 120 and 171, in the air 70; charge shot four times 80. Not in the port: hitting the partner with a
-shot while they charge starts a joint attack (780 for Raita's rush, a beam from Azuki).
+365, kick in the air 90; Azuki 40, second press 120 and 171, in the air 70; charge shot four times 80. The 90 and 70 are crouching attacks, not kicks in the air; those take 100 and 110.
+
+**What the heroes can do**
+
+| What | Rule | Where |
+|---|---|---|
+| Jump | rises 4 px a frame while B is held, at most 12 frames; the computer's heroes always jump full height | `0x22BB` |
+| Raita's row | four blows (60, 60, 88, 365); each needs the one before to have landed, a miss on the third starts over | `0x2341`-`0x2602`, poses `0x182A8`-`0x182E0` |
+| Azuki's second slash | only after one that landed | same |
+| Crouching attack | Raita frame 34, takes 90; Azuki frame 31, takes 70 | `0x2603` |
+| Attack in the air | frame 35, 100 / 110, until landing or a hit | `0x26C3`, `0x181A1`, `0x18205` |
+| Raita's rising blow | forward, down, forward + attack within 15 frames; 100, knocks down | `0x32C7`, `0x181B5` |
+| Azuki's dash | attack again in the air with a direction held; 3 px a frame, 70, knocks down | `0x333D`, `0x18219` |
+| Joint attack | a charge shot that meets the charging partner: Raita rushes 6 px a frame for 18 frames (780), Azuki fires a beam (80 a piece, every 4 of 39 frames, 10 px a frame) | `0x2829` `0x2CFA` `0x2B18` `0x2987` `0x1824B` |
+| Charge shot | starts 16 px ahead and 16 up; the pose afterwards lasts 15 frames | `0x28E4`, `0x18302` |
+
+The option word at `$00B4` starts as 0x8600: special moves on; double jump (0x4000) and hitting each other (0x100) are off, and the
+port has neither. Ours: a computer partner only catches the shot when charging, and the last few turns count, so rolling through
+the diagonals works.
+
+**Camera.** Sideways an eighth of the way left, at most 8 px a frame, to the middle of two players (`0x4EC0`-`0x5036`). In height the ROM
+follows a list per map, a sixteenth of the way and at most 2 px; the port follows the hero instead, since its view is wider.
+
+**Points** (called with an amount in decimal digits, `0x21430`-`0x214B5`). Every blow that lands gives 10 (`0x23E8` and others).
+
+| Whom | Points | Where |
+|---|---|---|
+| Soldier, idol, robot, spring robot, hedgehog | 200 | `0xA30F` `0xA709` `0x110EC` `0x11BBD` `0x120E8` |
+| Gunner, pot | 300 | `0x116CE` `0xB13E` |
+| Dinosaur, arm robot, miner | 700 | `0xAEB2` `0x1284B` `0x2317C` |
+| Fish 100, rabbit 500, jet robot 800, acrobat 1000, dragon 1200, cannon 5000 | | `0x123F9` `0xBF74` `0xC596` `0x12D3B` `0xB7A6` `0x2623D` |
+| Neck of the octopus 1000, clown's arm 2000 | | `0x15EB3` `0x16F45` |
+| Fighter in the museum 3000, each twin 3000, Kage 10000 | | `0x14885` `0x16912` `0x15175` |
+
+**Bonus** for both heroes once an area's bosses are beaten, counted up by 100 a frame (`0x214B6`-`0x21524`): first boss 7000 (`0x6AAF`),
+octopus 10000 (`0x76A0`), twins 12000 (`0x81FB`), clown 15000 (`0x10AB8`), Meke 20000 (`0x9718`), capsule 23000 (`0x22835`), iron face
+13100 (`0x25492`), last boss 39900 (`0x22A1B`). Which of them belongs to which area was judged by the order of the code.
+
+**Credits.** 3 for one player, 2 for two (`0x52B2`-`0x52E9`).
+
+**Fighters at an edge** with a hero below: the one in the museum lunges off it (`0x1435F`), Kage just runs on (`0x14BFC`); both turn to
+the hero after landing.
+
+**Score table** after the staff roll: 90 scores of four bytes in decimal digits, lowest first (`0x29135`). Each player's place is found
+in it, the other player included. Checked against a recording (YouTube qS3NMDGt5NY, 2649-2662 s): 249,400 and 347,700 points gave
+places 48 and 38. The pages after "THE END" (`0xB3F2A`) hold the words of the theme song; the port leaves them out.
 
 **How they move** (gravity 80/256 unless noted):
 
@@ -391,7 +432,7 @@ shot while they charge starts a joint attack (780 for Raita's rush, a beam from 
 | Arm robot | never walks; arm out within 85 px | `0x12555`-`0x12610` |
 | Lifts | 81 frames up, 81 down | `0x12F63`-`0x12FA0` |
 
-Idol, rabbit, miner, dragon, fish and jet robot have their real places and health but still move by eye.
+Idol, rabbit, dragon, fish, jet robot and miner follow the ROM as well (the miner only stands there); the addresses are in their classes.
 
 **Things left behind.** The extra byte is the number of the thing; 0 looks it up at `0x1D141` with (place in the list * 6 / 4) mod 16.
 Table `0x1D151`, names `0x28001` + 32 each. A coin found that way becomes a red battery while a hero has fewer than two
@@ -482,14 +523,7 @@ mechanically, checking for a table's shape; it found nothing there, and nothing 
 ## Unknown
 - Raita frame index 41 has a piece using tile 5 of a 5-tile row, so the frame doesn't supply it.
   We draw nothing there; check what the console shows.
-- Hero moves not measured: short jumps, crouching attacks (Raita 31 and Azuki 30-31 look like them), and the
-  moves behind Raita 39-43 and 48, which look like a dash and a rising punch.
 - Colour 6 (yellow) also darkens and brightens over time in the video.
-- The camera's vertical rules. In video B it moved down before the heroes reached a lower street, so it
-  probably follows zones stored with the stage.
-- The boss's points.
-- How many credits a new game starts with; the port uses the 2 seen in video B.
 - Sound: what drum notes 46 and 69 play, why song 13 fits worst, and the
   samples of the explosion, charge shot and pickup. `py run.py sounds` plays every slot.
-- Where the original scrolls vertically indoors; the port just follows the hero.
-- How long the pause may be between two blows of Raita's row (the port allows 40 frames).
+- Small timings of ours are marked PLACEHOLDER in the code: how the second hero catches up, fades, how long GAME OVER stays.

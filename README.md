@@ -2,7 +2,7 @@
 
 An unofficial, reverse-engineered Python port of *BS Kaizou Choujin Shubibinman Zero*, in widescreen and with optional
 HD graphics. The game code is written from scratch. Graphics and sound are read from your own copy of the ROM, which is
-**not included**, and neither are the HD graphics, because they derive from the game's art.
+**not included**. The HD graphics come as patches that hold only what differs from the original art, so they need the ROM too.
 
 | | |
 |---|---|
@@ -18,8 +18,8 @@ or 2PLAYERS. Left alone for half a minute, it plays itself until you press a key
 the staff roll.
 
 Where enemies stand, how strong they are, how the bosses fight and how platforms and traps move follow the rules found in
-the ROM. The story is told in English, in a new translation; T switches to the original Japanese. Still missing: the score table after the staff roll, and some of the heroes' moves,
-the joint attacks among them. A few sounds are guesses.
+the ROM. The story is told in English, in a new translation; T switches to the original Japanese. After the staff roll
+your score gets its place in the ranking. A few sounds and small timings are guesses, and the words of the theme song are left out.
 
 ## Playing
 
@@ -38,11 +38,20 @@ the joint attacks among them. A few sounds are guesses.
 The view is widescreen (400x224), so it shows more of the level than the original 256x224.
 
 Arrows run, Z or Space jumps, A attacks (hold, then release, for a charge shot), down crouches, down + Z drops
-through a platform, Shift swaps hero. W skips to the next area and Q goes back one.
+through a platform, Shift swaps hero. The longer you hold jump, the higher it goes. W skips to the next area and Q goes back one.
 With two players, the second hero uses J and L to run, N to jump, B to attack and K to crouch, or the last gamepad
 connected. Shift does not swap heroes then.
-H turns the HD graphics off and on. They are in `hd/`, which is not part of this repository; without those files the game shows the original ones enlarged. `py tools/hd_collect.py`
-and then `py tools/hd_build.py` make them from your ROM, all but the redrawn heroes and enemies.
+
+| Move | How |
+|---|---|
+| Raita's row of four blows | attack again after each one that hits |
+| Low attack | down + attack |
+| Raita's rising blow | forward, down, forward + attack, quickly |
+| Azuki's dash | in the air, attack, then attack again while holding a direction |
+| Joint attack | hit your partner with a charge shot while they are charging one |
+
+H turns the HD graphics off and on. They are patches in `hd/`, applied to the pictures from your ROM while you play; without them the game shows the original
+pictures enlarged.
 Enter pauses, and continues when you run out of life, as long as there are credits. M turns the sound off and on.
 T changes the talks between English and Japanese. During a talk, jump or attack hurries it along and Enter skips it.
 Songs are made from the ROM the first time they are needed (a few seconds) and kept in `extracted/sound/`.

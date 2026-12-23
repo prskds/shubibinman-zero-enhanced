@@ -17,7 +17,7 @@ from .effects import DUST, SPARK, Effect, EffectPainter, Shot, blast, puff
 from .forest import ForestPainter, Plate
 from .fortress import BeamKage, Cannon, Collapse, FortressPainter
 from .hd import HdScreen, load_art
-from .hero import AZUKI, CELL, HEALTH, RAITA, SHOT_DAMAGE, SHOT_HEIGHT, SHOT_START, SAFE_FRAMES, SOLID, Hero, World
+from .hero import AZUKI, CELL, HEALTH, LOADED_FRAMES, RAITA, SHOT_DAMAGE, SHOT_HEIGHT, SHOT_START, SAFE_FRAMES, SOLID, Hero, World
 from .items import NAME_FRAMES, POPUP_FRAMES, GONE_AFTER, Item, ItemPainter, Popup, left_behind
 from .movers import KINDS
 from .museum import Door, MuseumPainter, Post
@@ -27,18 +27,20 @@ from .planner import at_exit
 from .rom import Rom
 from .sprites import HERO_PALETTE, SpriteSet
 from .stages import LayerRenderer, layer_infos, load_layer
-from .talks import AFTER, AT_THE_END, BEFORE, BETWEEN, VIEWS, Talk, TalkPainter
+from .talks import AFTER, BEFORE, BETWEEN, VIEWS, Talk, TalkPainter
 from .text import GOLD, WHITE, TextPainter
 from .tiles import decode_palette
 from .viewer import frame_surface
 
 WIDTH, VIEW_HEIGHT = SCREEN
 HIGHEST_LINE = 96  # PLACEHOLDER: how high they get before the view follows them up
-CAMERA_SPEED = 4  # PLACEHOLDER
+CAMERA_PART, CAMERA_SPEED = 8, 8  # sideways: an eighth of the way each frame, at most 8 pixels: ROM 0x4F7D
+CAMERA_CLIMB = 4  # ours: the original has a list of heights for every map, which would lose a hero in the wide view
 SHAKE = 2
 WAKE_DISTANCE = WIDTH  # PLACEHOLDER: enemies further away than this do nothing
 LEDGE = 56
 VIEW_MARGIN = 8  # an enemy this far outside the picture counts as seen: our rule for the wide view
+BEAM_START, BEAM_SPEED, BEAM_DAMAGE = 15, 10, 80  # ROM 0x2B18
 SHOT_WIDE = 4  # the ball is larger than the point the ROM tests: our own, for the wide view
 LIFE_POINTS = (50000, 150000, 250000, 350000, 450000)  # each adds a cell and fills the bar: ROM 0x1825D and 0x3721
 WAKE_MARGIN = 32  # enemies of the list come to life this far outside the picture: ROM 0x5186
@@ -48,15 +50,19 @@ START_WORD = (24, 130)  # the frames START is shown in, counted from arriving
 TALK_AT = 40  # frames after a boss has gone
 CLEAR_FRAMES = 240 + TALK_AT
 MIDDLE_FRAMES = 60  # PLACEHOLDER: before moving on from a boss in the middle of a level
-CREDITS = 2  # what video B shows; the number at the very start was not checked
+CREDITS, CREDITS_FOR_TWO = 3, 2  # ROM 0x52B2-0x52E9
 COUNT_FROM, COUNT_FRAMES = 10, 60  # CONTINUE counts down once a second
 PARTNER_COUNT = 5  # our rule: the computer's hero comes back by itself, free, at this count
 DEMO_COUNT = 8  # the demo presses Start here
 OVER_FRAMES = 360  # PLACEHOLDER
 REFILL_SPEED = 1  # life per frame after continuing: the bar took about 0.6 s
 LOW_LIFE = CELL  # the bar turns red
-ENEMY_POINTS = 200
-BOSS_POINTS = 5000  # PLACEHOLDER
+BLOW_POINTS = 10  # for every blow that lands: ROM 0x23E8 and others
+BONUS = {  # for both heroes, when the bosses of an area are beaten; counted up by 100 a frame: ROM 0x214B6
+    "boss": 7000, "octopus": 10000, "roof": 12000, "big top": 15000, "machine room": 20000, "reactor": 23000,
+    "iron face": 13100, "bone ground": 39900,
+}
+BONUS_STEP = 100
 CLEAR_SONG, OVER_SONG = 6, 10
 LEFT_BEHIND_FRAMES = 90  # PLACEHOLDER, like the rest of how the second hero catches up
 
@@ -117,11 +123,12 @@ class DemoScene:
         """Play from the title screen. Buttons still held from there do not count as pressed."""
         self.playing_itself = False
         self.two_players = two_players
+        self.credits = CREDITS_FOR_TWO if two_players else CREDITS
         self.previous = held
 
     def new_game(self, level: int = 1) -> None:
         self.scores = [0, 0]
-        self.credits = CREDITS
+        self.credits = CREDITS_FOR_TWO if self.two_players else CREDITS
         self.most = [HEALTH, HEALTH]  # how long each life bar is
         self.over = 0  # frames of GAME OVER so far
         self.paused = False
@@ -200,6 +207,7 @@ class DemoScene:
         self.arrived = 0  # frames since entering
         self.leaving = 0  # frames of fading out so far
         self.cleared = 0  # frames since the boss fell apart
+        self.bonus = 0  # points still to be counted up
         self.talks: list[Talk] = []  # still to come before the area begins
         self.told = False  # what is said when the boss is beaten
         if not self.playing_itself:
@@ -233,8 +241,6 @@ class DemoScene:
         self.world.clock += 1
         if self.leaving:
             self.leaving += 1
-            if self.leaving == FADE_FRAMES and self.number + 1 == len(AREAS) and not (self.over or self.playing_itself):
-                self.talks = [Talk(self.data, *talk) for talk in AT_THE_END]
             if self.leaving > FADE_FRAMES:
                 self.finished = bool(self.over) or self.number + 1 == len(AREAS)
                 if self.over:
@@ -264,11 +270,15 @@ class DemoScene:
         if self.area.boss:
             if all(e.state == "gone" for e in self.enemies if e.is_boss) and not self.out[self.leader]:
                 self.cleared += 1
+                self.bonus = BONUS.get(self.area.name, 0) if self.cleared == 1 else self.bonus
+                paid = min(self.bonus, BONUS_STEP)
+                self.bonus -= paid
+                self.scores = [score if out else score + paid for score, out in zip(self.scores, self.out)]
                 if self.cleared == TALK_AT and not self.told and not self.playing_itself and self.area.name in AFTER:
                     self.told = True
                     self.talks.append(Talk(self.data, AFTER[self.area.name]))
                     return
-            if self.cleared > (CLEAR_FRAMES if self.area.clears else MIDDLE_FRAMES):
+            if not self.bonus and self.cleared > (CLEAR_FRAMES if self.area.clears else MIDDLE_FRAMES):
                 self.leaving = 1
         elif not self.out[self.leader] and self._at_end(self.heroes[self.leader]):
             self.leaving = 1
@@ -356,6 +366,7 @@ class DemoScene:
 
     def _move_heroes(self, held: frozenset[str]) -> None:
         leader, other = self.heroes[self.leader], self.heroes[1 - self.leader]
+        leader.full_jumps, other.full_jumps = self.playing_itself, not self.two_players
         near = [e for e in self.enemies if abs(e.x - self.camera[0] - WIDTH / 2) < WIDTH / 2 + 8]
         if self.cleared:
             held = frozenset()
@@ -430,6 +441,12 @@ class DemoScene:
                 self.shots.append(Shot(hero.x + hero.facing * SHOT_START, hero.y - SHOT_HEIGHT, hero.facing))
                 self.shots[-1].owner = number
                 self.sounds.append("shot")
+            if hero.beam_ready:
+                height = 24 - random.randrange(16)
+                self.shots.append(Shot(hero.x + hero.facing * BEAM_START, hero.y - height, hero.facing, BEAM_SPEED, BEAM_DAMAGE))
+                self.shots[-1].owner = number
+                if hero.frame == AZUKI.joint[0][0]:
+                    self.sounds.append("shot")
             attack = hero.attack
             for index, enemy in enumerate(self.enemies):
                 blow = (number, hero.swing, index)
@@ -439,13 +456,24 @@ class DemoScene:
                 for x, y in hero.points(attack):
                     if inside(boxes, x, y):
                         self.landed_hits.add(blow)
-                        self._hit(enemy, hero.strength(attack), hero.facing, number, x, y, hero.heavy(attack))
+                        self._hit(enemy, attack.damage, hero.facing, number, x, y, attack.heavy)
+                        hero.hit_something()
+                        self.scores[number] += BLOW_POINTS
                         break
         for shot in self.shots:
             shot.update()
+            partner = self.heroes[1 - shot.owner]
+            if (  # our rule: only one who is charging catches it, so that nobody stands in the way of the other
+                shot.damage is None and partner.charging and not self.out[1 - shot.owner]
+                and struck(partner, shot.x, shot.y, SHOT_WIDE)
+            ):
+                partner.loaded = LOADED_FRAMES
+                shot.time = -1
+                self.effects.append(Effect(SPARK, shot.x, shot.y))
+                continue
             for enemy in self.enemies:
                 if enemy.solid and inside(boxes_of(enemy), shot.x, shot.y, SHOT_WIDE):
-                    self._hit(enemy, SHOT_DAMAGE, shot.direction, shot.owner, shot.x, shot.y)
+                    self._hit(enemy, shot.damage or SHOT_DAMAGE, shot.direction, shot.owner, shot.x, shot.y)
                     shot.time = -1  # PLACEHOLDER: used up by the first thing it hits
                     break
         self.shots = [s for s in self.shots if s.time >= 0 and -32 < s.x - self.camera[0] < WIDTH + 32]
@@ -504,7 +532,7 @@ class DemoScene:
         if before == "lying" and enemy.state == "gone" and not enemy.is_boss:
             self.effects += blast(enemy.x, enemy.y - 12)
             self.sounds.append("blast")
-            self.scores[enemy.beaten_by] += ENEMY_POINTS
+            self.scores[enemy.beaten_by] += enemy.worth
             kind = left_behind(enemy.leaves, any(hero.health < 2 * CELL for hero in self.playing))
             if kind:
                 self.items.append(Item(kind, enemy.x, enemy.y - 16))
@@ -520,8 +548,8 @@ class DemoScene:
             if self.time % 16 < 8:
                 self.sounds.append("blast")
         self.world.movers += getattr(enemy, "new_movers", ())
-        if getattr(enemy, "scores", False) and before != "gone" and enemy.state == "gone":
-            self.scores[enemy.beaten_by] += ENEMY_POINTS
+        if not isinstance(enemy, Enemy) and before != "gone" and enemy.state == "gone":
+            self.scores[getattr(enemy, "beaten_by", 0)] += getattr(enemy, "worth", 0)
         for x, y, radius in getattr(enemy, "harm", ()):
             for hero in self.playing:
                 if struck(hero, x, y, radius):
@@ -533,8 +561,8 @@ class DemoScene:
         for young in getattr(enemy, "new_enemies", ()):
             self.enemies.append(young)
         if enemy.is_boss:
-            if before != "gone" and enemy.state == "gone":
-                self.scores[enemy.beaten_by] += BOSS_POINTS
+            if before != "gone" and enemy.state == "gone" and isinstance(enemy, Enemy):
+                self.scores[enemy.beaten_by] += enemy.worth
             if before != "dead" and enemy.state == "dead":
                 self.sounds.append("blast")
                 self.effects += blast(enemy.x, enemy.y - 24)
@@ -590,13 +618,14 @@ class DemoScene:
         return max(self.area.left, min(self.right - WIDTH, int(x) - WIDTH // 2))
 
     def _move_camera(self, hero: Hero) -> None:
-        x = self._camera_x(hero.x)
-        step = max(-CAMERA_SPEED, min(CAMERA_SPEED, x - self.camera[0]))
-        self.camera[0] += step
+        both = self.two_players and not any(self.out)  # the middle between two players: ROM 0x4EC0
+        gap = self._camera_x(sum(who.x for who in self.heroes) / 2 if both else hero.x) - self.camera[0]
+        step = int(gap / CAMERA_PART) or (gap > 0) - (gap < 0)
+        self.camera[0] += max(-CAMERA_SPEED, min(CAMERA_SPEED, step))
         y, feet = self.camera[1], int(hero.y)
         target = max(feet - self.area.floor_line, min(y, feet - HIGHEST_LINE))
         target = max(self.area.ceiling, min(self.world.height - VIEW_HEIGHT, target))
-        speed = max(CAMERA_SPEED, int(abs(hero.speed_y)))  # never slower than a falling hero
+        speed = max(CAMERA_CLIMB, int(abs(hero.speed_y)))  # never slower than a falling hero
         self.camera[1] += max(-speed, min(speed, target - y))
 
     def draw(self, screen: pygame.Surface) -> None:

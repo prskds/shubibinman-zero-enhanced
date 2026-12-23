@@ -27,6 +27,11 @@ def _has_rom() -> bool:
 HAS_ROM = _has_rom()
 
 
+def who_is_there(scene, place) -> bool:
+    leader = scene.heroes[scene.leader]
+    return leader.grounded and leader.y == place[1] and abs(leader.x - place[0]) < 24
+
+
 def fake_rom() -> bytearray:
     data = bytearray(rom.ROM_SIZE)
     data[0:2] = b"\x12\x34"
@@ -228,7 +233,7 @@ class HeroMovementTests(unittest.TestCase):
         quiet: set = set()
         tap = [{"Y"}, quiet, {"Y"}] + [quiet] * 30
         poses = [f for *_, f in self.run_hero(self.OPEN, tap, hero.AZUKI)]
-        self.assertEqual(poses[:26], [25] * 3 + [26] * 8 + [27] * 9 + [28] * 5 + [0])
+        self.assertEqual(poses[:23], ([25] * 3 + [26] * 8) * 2 + [0])  # the second slash comes only after one that landed
         poses = [f for *_, f in self.run_hero(self.OPEN, [{"Y"}] * 40 + [quiet] * 3)]
         self.assertIn(44, poses)
         self.assertEqual(poses[-1], 38)
@@ -469,12 +474,15 @@ class RomGraphicsTests(unittest.TestCase):
                     route = next(found for found in planner.Planner(world)._search(who) if found is not None)
                     self.assertTrue(route)
 
-    def check_level_plays_itself(self, level, part=slice(None)):
+    def check_level_plays_itself(self, level, part=slice(None), start=None, until=None):
         """The computer gets through every area of the level, beating its bosses; its health is topped up."""
         scene = demo.DemoScene(rom.load(), level=level)
         screen = __import__("pygame").Surface(app.SCREEN)
         numbers = [i for i, area in enumerate(areas.AREAS) if area.level == level][part]
         scene.enter(numbers[0])
+        if start:
+            for who in scene.heroes:
+                who.x, who.y = start
         visited, beaten = [scene.number], {}
         for i in range(20000):
             number = scene.number
@@ -485,9 +493,12 @@ class RomGraphicsTests(unittest.TestCase):
                 visited.append(scene.number)
                 if scene.number not in numbers:
                     break
+            if until and who_is_there(scene, until):
+                return
             beaten[scene.number] = max(beaten.get(scene.number, 0), sum(e.state == "gone" for e in scene.enemies))
             if i % 20 == 0:
                 scene.draw(screen)
+        self.assertIsNone(until, "never got there")
         self.assertEqual(visited, numbers + [(numbers[-1] + 1) % len(areas.AREAS)])
         for number in (n for n in numbers if areas.AREAS[n].enemies or areas.AREAS[n].boss):
             self.assertGreater(beaten[number], 0, areas.AREAS[number].name)
@@ -510,8 +521,13 @@ class RomGraphicsTests(unittest.TestCase):
     def test_level_3_plays_itself_4(self):
         self.check_level_plays_itself(3, slice(3, 4))
 
+    CLOCKWORK_LANDING = (720, 384)  # half way: the search for its route takes long, so the halves are tested side by side
+
     def test_level_3_plays_itself_5(self):
-        self.check_level_plays_itself(3, slice(4, 5))
+        self.check_level_plays_itself(3, slice(4, 5), until=self.CLOCKWORK_LANDING)
+
+    def test_level_3_plays_itself_7(self):
+        self.check_level_plays_itself(3, slice(4, 5), start=self.CLOCKWORK_LANDING)
 
     def test_level_3_plays_itself_6(self):
         self.check_level_plays_itself(3, slice(5, 7))
@@ -602,7 +618,7 @@ class LosingTests(unittest.TestCase):
         self.run_frames(60)
         self.assertEqual(scene.count(0), 9)
         self.run_frames(1, frozenset({"start"}))
-        self.assertEqual((scene.out[0], scene.credits, scene.scores[0]), (0, 1, 1))
+        self.assertEqual((scene.out[0], scene.credits, scene.scores[0]), (0, demo.CREDITS - 1, 1))
         self.run_frames(60)
         self.assertEqual(scene.heroes[0].health, hero.HEALTH)
 
@@ -623,6 +639,25 @@ class LosingTests(unittest.TestCase):
         self.scene.over = demo.OVER_FRAMES
         self.run_frames(demo.FADE_FRAMES + 5)
         self.assertEqual((self.scene.over, self.scene.number), (0, len(areas.LEVEL_1)))
+
+    def test_kage_comes_down_from_his_ledge(self):
+        scene = self.scene
+        scene.enter(next(i for i, area in enumerate(areas.AREAS) if area.name == "pit head"))
+        scene.talks = []
+        kage = next(enemy for enemy in scene.enemies if enemy.is_boss)
+        for _ in range(300):
+            kage.update(236, 384, scene.world)
+        self.assertGreater(kage.y, 330)
+
+    def test_beating_a_boss_pays_both_heroes(self):
+        scene = self.scene
+        scene.enter(next(i for i, area in enumerate(areas.AREAS) if area.name == "octopus"))
+        scene.talks, scene.told = [], True
+        for enemy in scene.enemies:
+            enemy.state = "gone"
+        self.run_frames(demo.BONUS["octopus"] // demo.BONUS_STEP + 5)
+        self.assertEqual(scene.scores, [demo.BONUS["octopus"]] * 2)
+        self.assertLessEqual(set(demo.BONUS), {area.name for area in areas.AREAS if area.boss})
 
     def test_no_credits_left_is_game_over(self):
         self.scene.credits = 0
@@ -780,7 +815,7 @@ class TalkTests(unittest.TestCase):
         self.data = rom.load().data
 
     def test_every_talk_runs_to_its_end_and_can_be_drawn(self):
-        starts = [*talks.BEFORE.values(), *talks.AFTER.values(), *(start for start, _ in talks.AT_THE_END)]
+        starts = [*talks.BEFORE.values(), *talks.AFTER.values(), talks.AT_THE_END]
         starts += [start for several in talks.BETWEEN.values() for start, _ in several]
         painter = talks.TalkPainter(self.data)
         for start in starts:
@@ -845,6 +880,141 @@ class TalkTests(unittest.TestCase):
         self.assertGreater(scene.heroes[0].x, before[0])
 
 
+class SpecialMoveTests(unittest.TestCase):
+    """On a long floor, without the ROM."""
+
+    def setUp(self):
+        layer = type("Layer", (), {"collision": b"", "width": 100, "height": 20, "info": None})()
+        self.world = hero.World(layer, ((0, 1600, 192),))
+
+    def fighter(self, moves):
+        who = hero.Hero(moves, 400, 192)
+        who.grounded = True
+        who.update(frozenset(), self.world)
+        return who
+
+    def press(self, who, *steps):
+        for buttons, frames in steps:
+            for _ in range(frames):
+                who.update(frozenset(buttons.split()), self.world)
+
+    def test_raitas_rising_blow_needs_forward_down_forward(self):
+        who = self.fighter(hero.RAITA)
+        self.press(who, ("right", 5), ("down", 4), ("right down", 3), ("right down Y", 1))
+        self.assertEqual((who.frame, who.grounded), (42, False))
+        self.assertEqual((who.attack.damage, who.attack.heavy), (100, True))
+        x = who.x
+        self.press(who, ("", 16))
+        self.assertGreater(192 - who.y, 35)
+        self.assertGreater(who.x, x + 12)
+        self.press(who, ("", 60))
+        self.assertEqual((who.frame, who.grounded), (0, True))
+        who = self.fighter(hero.RAITA)
+        self.press(who, ("right", 5), ("right down", 2), ("down", 3), ("right down", 3), ("right", 2), ("right Y", 1))
+        self.assertEqual((who.frame, who.grounded), (42, False))
+        for moves, steps in ((hero.RAITA, (("right", 5), ("down", 20), ("right", 3))), (hero.RAITA, (("right", 9),)),
+                             (hero.AZUKI, (("right", 5), ("down", 4), ("right", 3)))):
+            who = self.fighter(moves)
+            self.press(who, *steps, ("right Y", 1))
+            self.assertTrue(who.grounded, steps)
+
+    def test_azukis_dash_is_a_second_press_in_the_air(self):
+        who = self.fighter(hero.AZUKI)
+        self.press(who, ("B", 8), ("Y", 1))
+        self.assertEqual((who.frame, who.attack.damage), (35, 110))
+        self.press(who, ("", 2))
+        x, y = who.x, who.y
+        self.press(who, ("left Y", 1), ("", 8))
+        self.assertEqual((who.x, who.facing, who.frame), (x - 27, -1, 38))
+        self.assertLess(who.y - y, 16)
+        self.press(who, ("", 60))
+        self.assertEqual((who.frame, who.grounded), (0, True))
+
+    def test_the_row_of_blows_goes_on_only_when_they_land(self):
+        for lands, expected in ((True, [60, 60, 88, 365, 60]), (False, [60] * 5)):
+            who, seen, swing = self.fighter(hero.RAITA), [], None
+            for i in range(120):
+                self.press(who, ("Y" if i % 2 else "", 1))
+                if who.attack and who.swing != swing:
+                    swing = who.swing
+                    seen.append(who.attack.damage)
+                    if lands:
+                        who.hit_something()
+            self.assertEqual(seen[:5], expected)
+
+    def test_a_jump_is_as_high_as_the_button_is_held_long(self):
+        heights = []
+        for frames in (1, 5, 11, 30):
+            who, top = self.fighter(hero.RAITA), 192
+            who.full_jumps = False
+            for i in range(80):
+                self.press(who, ("B" if i < frames else "", 1))
+                top = min(top, who.y)
+            heights.append(192 - top)
+        self.assertEqual(heights, sorted(heights))
+        self.assertLess(heights[0], 30)
+        self.assertGreater(heights[2], 65)
+        self.assertEqual(heights[2], heights[3])
+
+    def test_blows_while_crouching(self):
+        for moves, frame, damage in ((hero.RAITA, 34, 90), (hero.AZUKI, 31, 70)):
+            who = self.fighter(moves)
+            self.press(who, ("down", 10), ("down Y", 1))
+            seen = []
+            while who._attack:
+                self.press(who, ("down", 1))
+                self.assertTrue(who.low or not who._attack)
+                seen += [who.attack.damage] if who.attack else []
+            self.assertEqual((moves.hits[frame].damage, set(seen)), (damage, {damage}))
+            self.press(who, ("down", 1))
+            self.assertEqual((who.frame, who.x), (moves.crouch, 400))
+
+    def test_a_blow_in_the_air_ends_when_it_lands_on_somebody(self):
+        who = self.fighter(hero.RAITA)
+        self.press(who, ("B", 8), ("Y", 1))
+        self.assertTrue(who.attack)
+        who.hit_something()
+        self.press(who, ("", 1))
+        self.assertIsNone(who.attack)
+
+    def test_joint_attacks(self):
+        for moves in (hero.RAITA, hero.AZUKI):
+            who = self.fighter(moves)
+            self.press(who, ("Y", 60))
+            self.assertTrue(who.charging)
+            who.loaded = hero.LOADED_FRAMES
+            self.press(who, ("Y", 5), ("", 1))
+            x, beams = who.x, 0
+            while who._attack:
+                self.press(who, ("", 1))
+                beams += who.beam_ready
+            if moves is hero.RAITA:
+                self.assertAlmostEqual(who.x - x, hero.RUSH_X * hero.RUSH_FRAMES, delta=8)
+                self.assertEqual(moves.hits[39].damage, 780)
+            else:
+                self.assertIn(beams, (9, 10))
+            self.assertEqual(who.loaded, 0)
+            who = self.fighter(moves)
+            self.press(who, ("Y", 60))
+            who.loaded = 3
+            self.press(who, ("Y", 5), ("", 3))
+            self.assertIs(who._attack, moves.release)
+
+    @unittest.skipUnless(HAS_ROM, "needs the ROM")
+    def test_a_shot_is_caught_only_by_a_charging_partner(self):
+        scene = demo.DemoScene(rom.load())
+        scene.enter(0)
+        for charging in (False, True):
+            scene.enemies, scene.shots = [], []
+            first, second = scene.heroes
+            second.x, second.y, second._charging = first.x + 60, first.y, charging
+            scene.shots = [effects.Shot(first.x + 24, first.y - 17, 1)]
+            scene.shots[0].owner = 0
+            for _ in range(9):
+                scene._fight()
+            self.assertEqual((bool(second.loaded), bool(scene.shots)), (charging, not charging))
+
+
 class ContactTests(unittest.TestCase):
     """A blow is a point, and it lands inside a box."""
 
@@ -873,12 +1043,15 @@ class ContactTests(unittest.TestCase):
     @unittest.skipUnless(HAS_ROM, "needs the ROM")
     def test_the_heroes_blows_are_those_in_the_rom(self):
         data = rom.load().data
-        places = ((hero.RAITA, {25: (0x1816F, 0x18179, 0x18183, 0x1818D), 35: (0x18197,)}),
-                  (hero.AZUKI, {25: (0x181D3, 0x181DD), 27: (0x181E7, 0x181F1), 38: (0x181FB,)}))
+        places = ((hero.RAITA, {25: (0x1816F, 0x18179), 28: (0x18183,), 30: (0x1818D,), 34: (0x18197,), 35: (0x181A1, 0x181AB),
+                                42: (0x181B5, 0x181BF, 0x181C9), 39: (0x1824B,)}),
+                  (hero.AZUKI, {25: (0x181D3, 0x181DD), 27: (0x181E7, 0x181F1), 31: (0x181FB,), 35: (0x18205, 0x1820F),
+                                38: (0x18219, 0x18223, 0x1822D)}))
         for moves, frames in places:
             for frame, offsets in frames.items():
-                known = {point for row in moves.hits[frame].points for point in row}
-                self.assertEqual(known, {struct.unpack_from("<hh", data, at) for at in offsets})
+                attack = moves.hits[frame]
+                self.assertEqual(set(attack.points), {struct.unpack_from("<hh", data, at) for at in offsets})
+                self.assertEqual(attack.damage, sum({struct.unpack_from("<h", data, at + 4)[0] for at in offsets}))
 
     @unittest.skipUnless(HAS_ROM, "needs the ROM")
     def test_mekes_rows_are_those_in_the_rom(self):
@@ -1064,15 +1237,6 @@ class FireTests(unittest.TestCase):
             for _ in range(2000):
                 fire.update(0, 0, None)
             self.assertTrue(4 < len(fire.points) < 40 and 40 < fire.size < 256, number)
-
-
-class ComboTests(unittest.TestCase):
-    def test_blows_that_land_in_a_row_get_stronger(self):
-        who = hero.Hero(hero.RAITA, 0, 0)
-        attack = hero.RAITA.hits[25]
-        self.assertEqual([who.strength(attack) for _ in range(5)], [60, 60, 88, 365, 60])
-        who._clock += hero.CHAIN_FRAMES + 1
-        self.assertEqual(who.strength(attack), 60)
 
 
 class ControlsTests(unittest.TestCase):
@@ -1484,13 +1648,38 @@ class EndingTests(unittest.TestCase):
         self.assertTrue(scene.done)
         self.assertEqual(songs, [ending.HARBOUR_SONG, None, ending.ROLL_SONG])
 
+    def test_the_ranking_places_both_players_as_in_the_video(self):
+        from shubibinman import ending
+
+        scene = ending.EndingScene(rom.load(), (249400, 347700))
+        self.assertEqual(scene.ranking, sorted(scene.ranking, reverse=True))
+        self.assertEqual((scene.ranking[0], scene.ranking[-1]), (508800, 200))
+        self.assertEqual((scene.place(0), scene.place(1)), (48, 38))
+        scene.scores = (0, 0)
+        self.assertEqual((scene.place(0), scene.place(1)), (91, 92))
+        screen = pygame.Surface((ending.WIDTH, ending.HEIGHT))
+        for climbed in (0, 40, 200):
+            scene._draw_table(screen, climbed)
+
+    def test_the_last_talk_is_heard_before_the_staff_roll(self):
+        from shubibinman import ending
+
+        scene = ending.EndingScene(rom.load())
+        while scene.time < ending.HARBOUR_END:
+            scene.update(frozenset())
+        self.assertTrue(scene.talk.done)
+
     def test_winning_leads_to_the_ending_and_then_the_title(self):
         scene = game.GameScene(rom.load(), level=6)
         scene.game.won = (100, 200)
         scene.update(frozenset())
         self.assertEqual(scene.ending.scores, (100, 200))
         scene.update(frozenset())
+        scene.update(frozenset({"start"}))  # to the ranking
+        self.assertIsNotNone(scene.ending)
+        scene.update(frozenset())
         scene.update(frozenset({"start"}))
+        scene.update(frozenset())
         self.assertIsNone(scene.ending)
         self.assertIsNotNone(scene.title)
 

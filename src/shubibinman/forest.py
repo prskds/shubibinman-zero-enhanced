@@ -68,7 +68,7 @@ class Hedgehog(Enemy):
 
 class Fish(Enemy):
     """Leaps up from below the picture in a wide arc, and puffs up at the top, spikes out (ROM 0x12173-0x123F4)."""
-
+    worth = 100
     painter = "forest"
     half, box, pushes = 15, (-15, 30, -20, 20), False
     full = 50  # ROM 0x1216B
@@ -204,7 +204,7 @@ class Saw(Trap):
 class Twin(Fighter):
     """One of the two robots on the roof: darts about, runs as a hound, and flies as a bird dropping bombs
     (ROM 0x162D8-0x16740)."""
-
+    worth = 3000
     sprites = TWINS
     bar_width = 82
     full = 1400  # ROM 0x161B2 and 0x1621D

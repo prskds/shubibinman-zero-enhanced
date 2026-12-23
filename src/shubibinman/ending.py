@@ -1,6 +1,6 @@
-"""The ending: home again by the harbour, then the staff roll in the street where it all began.
+"""The ending: home again by the harbour, the staff roll in the street where it all began, and the ranking.
 
-The order, places and times are from the longplay in docs/findings.md, 2478-2646 s. The talk is left out. The names are
+The order, places and times are from the longplay in docs/findings.md, 2478-2646 s. The names are
 the ones the original shows, read from the video and written in our letters, family name first.
 """
 from __future__ import annotations
@@ -17,7 +17,8 @@ from .sprites import (
     BOSS_PALETTE, DOCTOR, ENEMY_PALETTES, GALKO, HERO_PALETTE, NINJA, RABBIT, ROBOT, ROBOT_PALETTE,
 )
 from .stages import LayerRenderer, layer_infos, load_layer
-from .text import GOLD, MISSING, WHITE, TextPainter
+from .talks import AT_THE_END, Talk, TalkPainter, language
+from .text import GOLD, MISSING, PLACE_TILES, WHITE, TextPainter
 from .tiles import decode_palette
 
 FPS = 60.0988
@@ -31,6 +32,12 @@ HARBOUR_SONG, ROLL_SONG = 15, 16
 BLUE = ((8, 57, 90), (60, 170, 210), (150, 240, 255))
 PINK = ((90, 20, 50), (230, 110, 160), (255, 190, 220))
 FADE = 0.4
+TALK_FROM = 10.7  # when both have landed
+# until this many texts are over, the scene waits at this moment: before Kagemaru comes, before he leaves, before the balloon
+WAITS = ((4, 12.9), (9, 23.9), (11, 30.9), (12, 33.9))
+RANKING, RANKS = 0x29135, 90  # ROM: decimal, four bytes each, lowest digits first
+TABLE_START, TABLE_END, CLIMB_FRAMES, TABLE_ROWS = 171.0, 186.0, 4, 8  # the climb: 23 places in about 1.5 s
+GRAY = ((40, 40, 40), (100, 100, 100), (150, 150, 150))
 # the glow behind the city: height on the screen, colour
 DUSK = ((0, (0, 0, 8)), (24, (0, 1, 16)), (54, (2, 3, 34)), (72, (47, 6, 46)), (96, (115, 13, 59)), (224, (160, 20, 66)))
 
@@ -113,6 +120,11 @@ SETS = {
 }
 
 
+def ranking(data: bytes) -> list[int]:
+    """The scores to beat, best first."""
+    return [int(data[at : at + 4][::-1].hex()) for at in range(RANKING, RANKING + RANKS * 4, 4)]
+
+
 class EndingScene:
     """`done` once it is over, or when somebody presses a button after THE END (or Start before)."""
 
@@ -134,6 +146,9 @@ class EndingScene:
         self.balloon = EffectPainter._picture(ship, colors, 0x49, 3, 4)
         self.rider = EffectPainter._picture(ship, colors, 0x4C, 2, 3)
         self._cache: dict = {}
+        self.talk = Talk(data, AT_THE_END)
+        self.window = TalkPainter(data)
+        self.ranking = ranking(data)
 
     @property
     def time(self) -> float:
@@ -148,9 +163,15 @@ class EndingScene:
     def update(self, held: frozenset[str]) -> None:
         self.sounds = []
         pressed, self.previous = held - self.previous, held
-        self.frames += 1
-        if "start" in pressed or pressed and self.time > ROLL_END - 8 or self.time > ROLL_END + 12:
-            self.done = True
+        talking = self.time >= TALK_FROM and not self.talk.done
+        if talking:
+            self.talk.update(pressed)
+        if not any(self.talk.number < count and self.time >= moment for count, moment in WAITS):
+            self.frames += 1
+        if self.time >= TABLE_START:
+            self.done = bool(pressed) or self.time > TABLE_END
+        elif not talking and ("start" in pressed or pressed and self.time > ROLL_END - 8):
+            self.frames = int(TABLE_START * FPS) + 1
 
     def _figure(self, who: str, frame: int, turned: bool):
         key = who, frame, turned
@@ -190,17 +211,51 @@ class EndingScene:
             self.harbour.draw(screen, 0, TOP + 8)
             self._draw_cast(screen, HARBOUR_CAST)
             self._shade(screen, min(time, HARBOUR_END - time) / FADE)
+            if time >= TALK_FROM and not self.talk.done:
+                self.window.draw(screen, self.talk.say, self.talk.shown)
         elif time >= ROLL_START:
             self.city.draw(screen, 40, CITY_TOP, wrap=True)
             self.street.draw(screen, 40, TOP)
             self._draw_cast(screen, ROLL_CAST)
             screen.fill((150, 150, 160), special_flags=pygame.BLEND_RGB_MULT)  # the original turns the light down too
             self._shade(screen, (time - ROLL_START) / FADE)
+            if time >= TABLE_START:
+                screen.fill((150, 150, 160), special_flags=pygame.BLEND_RGB_MULT)
+                self._draw_table(screen, int((time - TABLE_START) * FPS) // CLIMB_FRAMES)
+                self._shade(screen, (TABLE_END - time) / FADE)
+                return
             for begin, end, lines in CARDS:
                 if begin <= time < end:
                     self._draw_card(screen, lines, time - begin, end - time)
             for number, (score, x) in enumerate(zip(self.scores, (30, WIDTH - 62))):
                 self.text.write(screen, f"{score:6}", x, 1)
+
+    def _draw_table(self, screen, climbed: int) -> None:
+        """One list with both players in it, shown twice; each side scrolls up from the end to its own player."""
+        names = sorted([(-score, 0, None) for score in self.ranking] + [(-score, 1, who) for who, score in enumerate(self.scores)],
+                       key=lambda entry: entry[:2])
+        for player, (score, colors) in enumerate(zip(self.scores, (BLUE, PINK))):
+            left = WIDTH // 2 - 128 + player * 128 + 8
+            mine = self.place(player)
+            first = max(1, min(mine - 3, len(names) + 1 - TABLE_ROWS), RANKS - climbed)  # the place in the top row
+            self.text.write(screen, f"PLAYER{player + 1}", left + 8, 30, colors)
+            for y, words in ((46, f"{score:11}"), (62, "RANK  SCORE")):
+                self.text.write(screen, words, left + 8, y)
+            for y in (74, 146):
+                screen.fill((230, 230, 230), (left, y, 104, 1))
+            for row, (points, _, who) in enumerate(names[first - 1 : first - 1 + TABLE_ROWS]):
+                shade = GRAY if who is None else (BLUE, PINK)[who]
+                self.text.write(screen, f"{first + row:3}{-points:8}", left + 8, 78 + row * 8, shade)
+            if language.english:
+                self.text.write(screen, "PLACE", left + 8, 150)
+            else:
+                self.text.tiles_at(screen, PLACE_TILES, left + 16, 150)
+            self.text.write(screen, f"{max(mine, first + 1):2}/{RANKS}", left + 56, 150)
+
+    def place(self, player: int) -> int:
+        """Where a player stands among all the scores."""
+        mine, other = self.scores[player], self.scores[1 - player]
+        return 1 + sum(score >= mine for score in self.ranking) + (other > mine or other == mine and player == 1)
 
     @staticmethod
     def _draw_dusk(screen: pygame.Surface) -> None:

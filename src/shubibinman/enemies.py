@@ -83,6 +83,7 @@ class Enemy:
     full = HEALTH
     awake = False  # nobody does anything before coming into view
     beaten_by = 0  # which hero landed the last blow
+    worth = 200  # points; where each amount is in the ROM: docs/findings.md
     heavy: bool | None = None  # does the blow about to land knock down? None: judge by its strength
     leaves: int | None = None  # number of the thing it leaves behind
 
@@ -333,7 +334,7 @@ class Soldier(Enemy):
 
 class Gunner(Enemy):
     """Red helmet: takes aim and fires a slow ball, over and over (ROM 0x112D5-0x113DA; times 0x1C62B-0x1C64E)."""
-
+    worth = 300
     sprites = GUNNER
     HURT, FLYING, LYING = 10, 12, 11
     AIM_FRAMES = 26

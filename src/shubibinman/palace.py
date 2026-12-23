@@ -28,7 +28,7 @@ ROCKET_FIGURES = 0x1E847
 
 class Rabbit(Enemy):
     """Hops on the spot and turns to a hero; then it leaps up and throws a carrot from the top (ROM 0x0BA2E-0x0BD00)."""
-
+    worth = 500
     sprites, palette = RABBIT, RABBIT_PALETTE
     HURT, FLYING, LYING = 6, 6, 2
     box = (-9, 18, -25, 25)
@@ -75,7 +75,7 @@ class Rabbit(Enemy):
 
 class Acrobat(Enemy):
     """Somersaults at a hero, or over one, turns round and kicks (ROM 0x129E8-0x12B0C)."""
-
+    worth = 1000
     full = 800  # ROM 0x128F5
     sprites, palette = RABBIT, ACROBAT_PALETTE
     HURT, FLYING, LYING = 22, 22, 23

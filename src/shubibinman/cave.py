@@ -29,7 +29,7 @@ CHAIN_PLACES, HAMMER_PLACES = 0x1E1FA, 0x1E23A  # which figure for which angle
 
 class ArmRobot(Enemy):
     """A heavy robot whose arm shoots out a long way, forwards or straight up."""
-
+    worth = 700
     sprites, palette = MINER, ARM_PALETTE
     box = (-8, 16, -30, 30)
     HURT, FLYING, LYING = 10, 11, 12
@@ -70,7 +70,7 @@ class ArmRobot(Enemy):
 
 class Miner(Enemy):
     """A bearded miner. He only stands there with his pick (ROM 0x22E9D-0x22F20)."""
-
+    worth = 700
     sprites, palette = MINER, MINER_PALETTE
     HURT, FLYING, LYING = 17, 17, 18
     box = (-8, 16, -30, 30)
@@ -85,7 +85,7 @@ class Miner(Enemy):
 class Machine(Trap):
     """Something fixed in place that can be shot to pieces."""
 
-    full, scores = 600, True  # PLACEHOLDER
+    full, worth = 600, 1200
     painter = "cave"
     high = 24
     DYING_FRAMES = 1
@@ -253,10 +253,11 @@ class Lamp(Trap):
 class Kage(Ninja):
     """Kagemaru again, without his mask: a hail of fists from close up, and after a fall he flits to a hero
     (ROM 0x14A5F-0x15400)."""
-
+    worth = 10000
     RUN, LAND, STANCE, LEAP = (3, 4, 5, 4), ((2, 4), (0, 7)), 0, 7
     HURT_POSES = {"flinch": 4, "knocked": 10, "beaten": 10, "lying": 9, "gone": 9}
     full, SAFE, FLIT_SAFE = 2500, 100, 20  # ROM 0x149CF
+    LUNGES_OFF = False  # ROM 0x14BFC
     RUN_SPEED, NEAR = 2.25, 25
     WIND, FISTS, FIST_FRAMES = ((15, 6),), 8, 4
     FINISH = ((20, 5), (21, 3), (22, 5))
@@ -500,7 +501,7 @@ class Hammer:
     is_boss, striking, fist, painter, pushes = False, False, None, "none", False
     half, box = 13, (-13, 26, -13, 26)
     full, WEAK, FAR = 500, 300, 48
-    scores = True
+    worth = 2000
 
     def __init__(self, boss: Master, angle: int) -> None:
         self.boss, self.start = boss, angle

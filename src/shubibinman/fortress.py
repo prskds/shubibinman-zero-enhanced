@@ -29,7 +29,7 @@ GIFT_FIGURES, MOTH_FIGURES, BONE_FIGURES, SPARK_FIGURES = 0x2AA7A, 0x2A4B5, 0x2A
 
 class Jet(Enemy):
     """Hangs in the air above the floor, rises, and fires seven shots all round below it (ROM 0x0C055-0x0C36A)."""
-
+    worth = 800
     sprites, palette = JET, BLUE_JET
     HURT, FLYING, LYING = 6, 6, 7
     box = (-8, 16, -30, 30)
@@ -112,7 +112,7 @@ class Cannon(Machine):
 
     painter = "fortress"
     everywhere = True  # it never sleeps
-    full, half, pushes = 600, 32, False
+    full, half, pushes, worth = 600, 32, False, 5000
     box = (0, 64, -32, 64)
     WAIT, OPEN, HOLD, SHUT = 100, 8, 60, 32
     DYING_FRAMES = 100
@@ -166,7 +166,7 @@ class Pillar(Machine):
     full, half, pushes = 2000, 8, False  # health: ROM 0x2445C
     box = (-8, 16, -112, 112)
     DYING_FRAMES = 120
-    scores = False
+    worth = 0
 
     def _die(self) -> None:
         if self.time % 8 == 1:
@@ -562,7 +562,7 @@ class Gift(Missile):
 
 class Moth(Enemy):
     """Made of steel. Flies about, turning slowly to a hero, stops to charge, and fires (ROM 0x234B2-0x23730)."""
-
+    worth = 0
     is_moth, pushes = True, False
     painter = "fortress"
     full, box = 100, (-8, 16, -8, 16)
@@ -627,7 +627,7 @@ class Moth(Enemy):
 
 class Spawn(Enemy):
     """A crooked little thing that the bone worm sends out: creeps up to a hero and goes off (ROM 0x25E0C-0x26100)."""
-
+    worth = 0
     painter, pushes = "fortress", False
     full, half, box = 100, 8, (-8, 16, -24, 24)
     APPEAR, SPEED, TURN = 40, 0.5, 160 / 256

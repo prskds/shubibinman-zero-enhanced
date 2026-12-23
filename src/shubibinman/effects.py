@@ -68,13 +68,14 @@ def blast(x: float, y: float) -> list[Effect]:
 class Shot:
     """The heroes' charge shot; x, y is the middle of the ball."""
 
-    def __init__(self, x: float, y: float, direction: int) -> None:
+    def __init__(self, x: float, y: float, direction: int, speed: float = SHOT_SPEED, damage: int | None = None) -> None:
         self.x, self.y, self.direction = x, y, direction
+        self.speed, self.damage = speed, damage  # None: a whole charge shot
         self.time = 0
 
     def update(self) -> None:
         self.time += 1
-        self.x += self.direction * SHOT_SPEED
+        self.x += self.direction * self.speed
 
 
 class EffectPainter:

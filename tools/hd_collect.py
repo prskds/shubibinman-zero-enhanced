@@ -62,11 +62,22 @@ def show(part):
             g.draw(R)
     elif part==2:
         g=ending.EndingScene(r,(1234567890,9876543210))
-        for t in range(60*170):
+        for t in range(60*200):
             g.update(frozenset())
+            if g.done:break
             if t%4==0:g.draw(R)
+    elif part==4:  # who talks, and the Japanese letters
+        from shubibinman import talks
+        T=talks.TalkPainter(r.data);starts=[*talks.BEFORE.values(),*talks.AFTER.values(),talks.AT_THE_END,*(s for v in talks.BETWEEN.values() for s,_ in v)]
+        for s in starts:
+            for q in talks.Script(r.data,s).said:
+                R.blit(T.face(q.face),(0,0))
+                for l in q.lines:
+                    for c in l:
+                        if T.letter(c):R.blit(T.letter(c),(0,0))
     else:
         T=text.TextPainter(r.data)
+        T.tiles_at(R,text.PLACE_TILES,0,0)
         for c in (text.WHITE,text.GOLD):T.write(R,''.join(map(chr,range(33,96))),0,0,c)
         for w in text.WORDS:T.word(R,w,0)
         for i in(0,1):T.face(R,i,0,0)
@@ -78,7 +89,7 @@ def tiles(_):
     import pygame;pygame.init();pygame.display.set_mode((400,224))
     from shubibinman import rom,areas,stages
     d=rom.load().data;I={i.map:i for _,i in stages.layer_infos(d)};M={}
-    for m in sorted({a.map for a in areas.AREAS}|{a.background for a in areas.AREAS}|{124,147,122,127}):
+    for m in sorted({a.map for a in areas.AREAS}|{a.background for a in areas.AREAS}|{124,147,122,127,189,138,146}):
         L=stages.LayerRenderer(stages.load_layer(d,I[m]));cells={};pats={}
         for y in range(L.layer.height):
             for x in range(L.layer.width):
@@ -105,7 +116,9 @@ def frames(_):
 if __name__=='__main__':
     t=time.time()
     with Pool(9) as p:
-        a=p.map_async(tiles,[0]);b=p.map_async(frames,[0]);P=dict(p.imap_unordered(play,range(40)));P.update(p.map(show,range(4),1));T=a.get()[0];F=b.get()[0]
+        a=p.map_async(tiles,[0]);b=p.map_async(frames,[0]);P=dict(p.imap_unordered(play,range(40)));P.update(p.map(show,range(5),1));T=a.get()[0];F=b.get()[0]
+    if os.path.exists(S+'hdc.pkl'):  # what an earlier run met and this one did not
+        for k,v in pickle.load(open(S+'hdc.pkl','rb'))[0].items():P.setdefault(k,{});[P[k].setdefault(a,b) for a,b in v.items()]
     pickle.dump((P,T,F),open(S+'hdc.pkl','wb'))
     print(round(time.time()-t),'s');fk={canon(w,h,n) for _,r in F.values() for w,h,n,c in r.values()}
     print('sprite sets',{k:len(v[1]) for k,v in F.items()},'unique',len(fk))

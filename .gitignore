@@ -6,7 +6,10 @@
 /rom/
 /extracted/
 /reference/
-/hd/
+# The HD patches are welcome: they hold only differences and need the ROM
+/hd/*
+!/hd/heroes.patch
+!/hd/everything.patch
 
 __pycache__/
 *.pyc

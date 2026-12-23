@@ -23,7 +23,7 @@ from .sprites import SpriteSet, frame_pixels, read_frame, set_graphics
 
 FACTOR = 2
 MAGIC, BOOK_MAGIC = b"SZHD", b"SZHB"
-HERO_PATCH = PROJECT_ROOT / "hd" / "heroes.patch"  # git-ignored: derived from the game's art
+HERO_PATCH = PROJECT_ROOT / "hd" / "heroes.patch"  # only differences: of no use without the ROM
 BOOK = PROJECT_ROOT / "hd" / "everything.patch"
 
 
