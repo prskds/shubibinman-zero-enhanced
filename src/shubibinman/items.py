@@ -1,7 +1,6 @@
 """Things that enemies drop, and the small words that rise when one is picked up.
 
 What each thing is, does and scores is from the ROM; see docs/findings.md.
-Values marked PLACEHOLDER have not been measured.
 """
 from __future__ import annotations
 
@@ -10,6 +9,7 @@ from dataclasses import dataclass
 import pygame
 
 from .blocks import read_block
+from .contact import box_of_hero, overlap
 from .effects import EFFECT_BLOCK, EFFECT_PALETTE, PICK_BLOCK, EffectPainter
 from .hero import CELL, World
 from .sprites import HERO_PALETTE
@@ -17,11 +17,10 @@ from .text import TextPainter
 from .tiles import decode_palette
 
 POP_SPEED, GRAVITY, MAX_FALL = -5.0, 80 / 256, 10.0  # ROM 0x13DF9 and 0x210B6
-REACH = 14  # PLACEHOLDER
 BLINK_AFTER, GONE_AFTER = 210, 300  # ROM 0x13DC8 and 0x13E15
 SPIN_FRAMES = 3
-POPUP_FRAMES, POPUP_SPEED = 45, -0.4
-NAME_FRAMES = 120  # at least this long
+POPUP_FRAMES, POPUP_RISES = 40, 20  # ROM 0x13EDA-0x13F2D
+NAME_FRAMES = 100  # ROM 0x13EC0
 MAX_LIFE = 99  # fills the whole bar
 
 
@@ -70,7 +69,7 @@ class Item:
 
     @property
     def visible(self) -> bool:
-        return self.time < BLINK_AFTER or self.time % 4 < 2
+        return self.time < BLINK_AFTER or self.time % 2 == 0
 
     def update(self, world: World) -> None:
         self.time += 1
@@ -83,7 +82,10 @@ class Item:
         self.y = new if floor is None else float(floor)
 
     def touches(self, hero) -> bool:
-        return abs(hero.x - self.x) < REACH and -8 < hero.y - self.y < 32
+        """Not while it still flies up: ROM 0x13E4B. Small things are small."""
+        _, width, height = self.kind.frames[0]
+        half, tall = (4 if width == 1 or self.kind is RED_BATTERY else 8), (8 if width == 1 else 16)
+        return self.speed_y >= 0 and overlap(box_of_hero(hero), (self.x - half, self.y - tall, 2 * half, tall))
 
     def give(self, hero) -> tuple[int, str]:
         """Use it. Returns the points and the word to show."""
@@ -99,7 +101,7 @@ class Popup:
 
     def update(self) -> None:
         self.time += 1
-        self.y += POPUP_SPEED
+        self.y -= self.time <= POPUP_RISES
 
 
 COIN_OR_BATTERY = 0

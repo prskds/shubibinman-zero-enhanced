@@ -1,9 +1,8 @@
 """Music and sound effects, from the ROM's samples and note lists.
 
-Only sound *data* is read: samples (BRR, a publicly documented console format) and songs, whose
-layout was worked out from the data itself. The console's sound program is never read: drums, octaves, loudness
-and echo were measured by comparing with a recording of the soundtrack. See docs/findings.md.
-Values marked PLACEHOLDER have not been measured.
+The samples (BRR, a publicly documented console format), the songs, and the tables of instruments and effects are read
+from the ROM. How notes are played follows what its sound program was found to do; the code here is our own.
+See docs/findings.md.
 """
 from __future__ import annotations
 
@@ -12,57 +11,48 @@ import subprocess
 import sys
 import wave
 from array import array
+from dataclasses import dataclass
 from operator import add
 from pathlib import Path
 
 RATE = 32000  # what we play at: the same as the console
 SAMPLE_RATE = 32000  # the console's
 SONG_BANKS = (0xD8000, 0xE0000, 0xE8000)
-UPLOAD, COMMON_BANK = 0xD0000, 0x1600  # chunks for addresses below 0x1600 are the sound program: skipped
+UPLOAD, COMMON_BANK = 0xD0000, 0x1600  # what goes to the sound chip; the samples that are always there begin at 0x1600
 SAMPLE_BANKS = ((0xF0000, 0, 6), (0xF8000, 24, 31), (0xA8000, 46, 52))  # offset, first slot, slot of the filler
-DRUMS = 127  # this instrument's notes are drums, numbered as in General MIDI
-# drum note: (sample slot, semitones against 32 kHz, loudness in dB). Fitted to the soundtrack recording.
-KIT = {
-    36: (2, 0, 10.7), 38: (4, -4, 0.4), 40: (4, -4, 0.4), 42: (6, -4, 3),
-    41: (5, -18, 6), 45: (5, -8.5, 6), 48: (5, -2, 6), 50: (5, 2.5, 6),
-    46: (8, 2, 4), 69: (4, 8, -2),  # PLACEHOLDER: too rare in the recording to be sure
-}
-# The note each instrument sounds at 32 kHz: from the length of its waves, and the octave from the recording.
-TUNING = {
-    0: 76.2, 1: 83.0, 12: 53.8, 13: 36.2, 14: 36.1, 15: 72.0, 16: 84.5, 17: 83.0, 18: 71.97,
-    19: 84.4, 20: 75.94, 21: 84.3, 22: 72.23, 23: 79.01, 24: 72.1, 25: 88.91, 26: 84.36, 27: 77.2, 28: 65.9,
-    29: 80.87, 30: 40.05, 31: 84.0, 32: 48.15, 33: 83.0, 34: 83.0,
-}
-# dB, against the ordinary lead instruments; fitted to 33 clips. Those left out were ordinary or too rare to tell.
-LEVELS = {
-    1: -1.5, 12: 6, 13: 1.5, 14: 2, 15: -3.5, 16: 4, 17: -2, 18: -5.5, 19: 0.5, 21: 1, 22: -3, 23: 4,
-    27: -13, 28: -3, 29: -2, 31: 2, 32: 0.5, 33: 2, 34: 0.5,
-}
-ECHO_DELAY, ECHO, ECHO_AGAIN = 1543, 0.28, 0.2  # samples, strength of the first repeat, and of each one after it
-FADE_PER_SECOND = 0.9  # the best of five against the recording: how much of a held note is left after a second
-TAIL = 1e-20  # the same after a note has ended, until the next one on its track
-DRUM_FADE = 0.3  # the same for drums, which ring until the next one
-FADES = {14: 0.2, 18: 0.2, 29: 0.4}  # instruments that fade faster than the rest
-SNARES, SNARE_FADE = (38, 40), 0.003
-RELEASE = 0.005  # PLACEHOLDER, seconds: how quickly a note is cut off
+
+# Tables in the sound chip's memory. How they are used was read from its program: see docs/findings.md.
+INSTRUMENTS = 0x0E52  # 8 bytes each: sample, its note, fine tuning, envelope (2), -, frames before the vibrato, which vibrato
+DRUM_SPLITS = 0x0E47  # first instrument for drums, then the note at which each next one begins
+PITCHES = 0x0C4B  # by semitone, 0x1000 is the speed of the recording
+PANS = 0x0C2C  # loudness by place, for 31 places
+VIBRATO_STARTS, VIBRATOS = 0x0CF5, 0x0CFD
+EFFECTS_AT = 0x1100  # where each sound effect is
+DRUMS = 127  # this instrument stands for all the drums
+LEGATO = 0x80  # added to an instrument: a new note only changes the pitch of the old one
+NOISE = 0  # this sample is played as noise; the note says how high
+
+MUSIC_TRACKS, VOICES = 6, 8
+TRACK_ORDER = (0, 5, 4, 1, 2, 3)
 TICKS = 48  # per beat
-# The console's timer counts whole steps of 1/8000 s, so a tick is rounded down to them; the songs in the recording
-# also run this much quicker than that. Measured on 24 clips of 16 songs; see docs/findings.md.
-TIMER, QUICKER = 8000, 0.986
-BEND = 12 / 128  # semitones: slides of 126 and -128 end on the note an octave away
-LONGEST = 2 * RATE  # no need to follow a fading sound further
+TIMER = 8000  # the console's timers count whole steps of 1/8000 s
+FRAME = 133 / TIMER  # the second timer: effects, vibrato and the end of notes go by it
+FALL, FIRST_FALL = 240 / 256 * 127 / 256, 240 / 256  # a note of the music that has ended gets this much softer each time
+# How many samples pass between two steps of an envelope: public hardware documentation.
+STEPS = (0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128, 96, 80, 64, 48, 40, 32, 24, 20, 16, 12, 10,
+         8, 6, 5, 4, 3, 2, 1)
+GRAIN = 32  # samples that share one step of loudness
+ECHO_DELAY, ECHO, ECHO_AGAIN = 1536, 32 / 82, 0.25  # samples, first repeat against the sound itself, and each one after it
+LONGEST = 8 * RATE
 LOUDNESS = 0.55
-VERSION = 4  # raise this when songs should be made again
-# (slot, speed against 32 kHz, loudness, seconds or None for its own length). Matched with video B by
-# comparing spectrograms, except where noted; see docs/findings.md. Jumps make no sound that could be found.
+GAIN = 2.0  # from the console's level to ours
+VERSION = 5  # raise this when songs should be made again
+
+# number in the ROM's table, by what happens
 EFFECTS = {
-    "swing": (35, 0.2, 0.5, None), "hit": (36, 0.2, 0.9, None),
-    "raita hurt": (52, 0.3775, 0.8, None), "azuki hurt": (57, 0.4, 0.8, None),
-    "blast": (49, 0.2, 0.8, 0.7),  # the closest of those compared, not a sure match
-    "shot": (37, 0.4, 0.5, None),  # PLACEHOLDER
+    "swing": 0, "hit": 1, "pickup": 3, "alarm": 4, "more life": 6, "small blast": 7, "blast": 8, "heavy hit": 10,
+    "raita shot": 28, "raita hurt": 29, "azuki shot": 31, "azuki hurt": 32,
 }
-# Picking something up plays notes rather than a sample: (MIDI note, frames), measured at 139.8 s.
-PICKUP_SLOT, PICKUP = 33, ((84, 7), (88, 3), (96, 5), (88, 4))  # PLACEHOLDER slot
 
 
 def _word(data, at: int) -> int:
@@ -120,15 +110,20 @@ def _sample(data, start: int, loop: int) -> tuple[list[int], int | None]:
     return decode_brr(data, start, loop // 9 * 9 if inside else None)
 
 
-def load_samples(data: bytes) -> dict[int, tuple[list[int], int | None]]:
-    """slot: (samples, where it loops back to). The four banks fill one row of 64 slots."""
+def chip_memory(data: bytes) -> bytearray:
+    """What the sound chip holds once the game has started."""
     memory = bytearray(0x10000)
     at = UPLOAD
     while 0 < (size := _word(data, at)) <= 0x2000:
         target = _word(data, at + 2)
-        if target >= COMMON_BANK:
-            memory[target : target + size] = data[at + 4 : at + 4 + size]
+        memory[target : target + size] = data[at + 4 : at + 4 + size]
         at += 4 + size
+    return memory
+
+
+def load_samples(data: bytes) -> dict[int, tuple[list[int], int | None]]:
+    """slot: (samples, where it loops back to). The four banks fill one row of 64 slots."""
+    memory = chip_memory(data)
     samples = {}
     filler = _word(memory, COMMON_BANK + 4)
     for slot in range(64):
@@ -149,96 +144,214 @@ def song_places(data: bytes) -> list[int]:
     return [bank + offset for bank in SONG_BANKS for offset in _table(data, bank)]
 
 
-class Song:
-    """notes: (start, length, note, volume 0-1, instrument, pan 0-127, bends, room) in ticks; it repeats from `loop`
-    to `end`, or plays once if they are equal. bends: (ticks since the start, semitones), changes of pitch while it
-    sounds. room: until the track's next note, which cuts this one off.
-    """
+def _signed(byte: int) -> int:
+    return byte - 256 if byte > 127 else byte
 
-    ARGUMENTS = {0xF7: 1, 0xF8: 1, 0xF9: 0, 0xFA: 1, 0xFC: 1, 0xFD: 1, 0xFE: 0}
 
-    def __init__(self, data: bytes, number: int) -> None:
-        place = song_places(data)[number]
-        size, body = _word(data, place), place + 2
-        self.tempo = data[body]  # beats per minute
-        count = (_word(data, body + 1) - 1) // 2
-        starts = [_word(data, body + 1 + i * 2) for i in range(count)] + [size]
-        tracks = [self._track(data, body + a, body + b) for a, b in zip(starts, starts[1:])]
-        spans = [(loop, end) for _, loop, end in tracks if end > loop]
-        last = max((end for _, _, end in tracks), default=0)
-        self.loop, self.end = max(spans, key=spans.count) if spans else (last, last)
-        self.notes = []
-        for notes, loop, end in tracks:
-            turn = end - loop
-            for start, *rest in notes:
-                while start < self.end:
-                    self.notes.append((start, *rest))
-                    if start < loop or not turn:
-                        break
-                    start += turn
+@dataclass(frozen=True)
+class Instrument:
+    slot: int
+    base: int  # the note the sample was recorded at
+    fine: int  # 256ths of the speed
+    attack: int
+    sustain: int
+    delay: int  # frames before the vibrato
+    wave: tuple[int, ...]  # vibrato, 256ths of the speed, one per frame
+    again: int  # where the vibrato repeats from
 
-    def _track(self, data: bytes, at: int, end: int):
-        """One pass through a track: its notes, the tick it repeats from and the tick it ends."""
-        time = length = gate = velocity = 0
-        tied = False
-        instrument, pan, volume, bend = 0, 64, 127, 0.0
-        notes: list[list] = []
-        loops: list[list[int]] = []  # place, times round, tick
-        turn = None
-        while at < end:
-            byte = data[at]
-            at += 1
-            if byte in self.ARGUMENTS:
-                value = data[at]
-                at += self.ARGUMENTS[byte]
-                if byte == 0xF7:
-                    volume = value
-                elif byte == 0xF9:
-                    loops.append([at, 0, time])
-                elif byte == 0xF8 and loops:
-                    loops[-1][1] += 1
-                    if not value:
-                        turn = loops[-1][2]
-                        break
-                    if loops[-1][1] < value:
-                        at = loops[-1][0]
-                    else:
-                        loops.pop()
-                elif byte == 0xFA:
-                    pan = value
-                elif byte == 0xFC:
-                    instrument = value
-                elif byte == 0xFD:
-                    bend = (value - 256 if value > 127 else value) * BEND
-                elif byte == 0xFE:
-                    break
-                continue
-            if byte >= 0xF0:
-                raise ValueError(f"unknown music command {byte:02X}")
-            if byte == 0:
-                length = data[at]
+
+class Bank:
+    """The tables that say how notes sound."""
+
+    def __init__(self, data: bytes) -> None:
+        self.memory = chip_memory(data)
+        self.samples = load_samples(data)
+        self._known: dict[int, Instrument] = {}
+
+    def instrument(self, number: int, note: int) -> Instrument:
+        number &= ~LEGATO
+        if number == DRUMS:
+            number, at = self.memory[DRUM_SPLITS], DRUM_SPLITS + 1
+            while note >= self.memory[at]:
+                number, at = number + 1, at + 1
+        if number not in self._known:
+            slot, base, fine, attack, sustain, _, delay, vibrato = self.memory[INSTRUMENTS + number * 8 :][:8]
+            start = at = VIBRATOS + self.memory[VIBRATO_STARTS + vibrato]
+            while self.memory[at] >> 4 != 8:  # 8n: go back n places
                 at += 1
-            elif 0 < byte < 0x80:
-                length, gate, velocity = data[at : at + 3]
-                at += 3
-            if byte & 0x7F:
-                pitch, held = byte & 0x7F, notes[-1] if notes else None
-                # a note held past its end goes on in the next one, if that is the same note: ties and slides
-                if held and tied and held[2] == pitch and held[4] == instrument != DRUMS and held[0] + held[1] > time:
-                    held[1] = time - held[0] + gate
-                    held[6] += ((time - held[0], bend),)
+            wave = tuple(_signed(value) for value in self.memory[start:at])
+            self._known[number] = Instrument(
+                slot, base, _signed(fine), attack, sustain, delay, wave, len(wave) - (self.memory[at] & 15))
+        return self._known[number]
+
+    def speed(self, instrument: Instrument, note: int, bend: int) -> float:
+        at = PITCHES + 2 * max(0, min(84, note - instrument.base + 60))
+        return min(0x3FFF, _word(self.memory, at) * (1 + _signed(instrument.fine + bend & 255) / 256)) / 0x1000
+
+    def sides(self, pan: int, velocity: int) -> tuple[int, int]:
+        return tuple(self.memory[PANS + max(0, (place >> 2) - 1)] * velocity >> 8 for place in (pan, 127 - pan))
+
+
+class Track:
+    """Reads one row of notes. A step is (how long until the next one, what to play or None)."""
+
+    def __init__(self, data, at: int) -> None:
+        self.data, self.at = data, at
+        self.instrument, self.pan, self.bend, self.room = 0, 64, 0, 1
+        self.length = self.gate = self.velocity = 0
+        self.outer = self.inner = None  # places to go back to; a loop can hold one other
+        self.turns = 0
+        self.wait = 0
+        self.over = False
+        self.seen: dict[int, int] = {}  # place: tick at which it was reached first
+        self.repeats: int | None = None  # the tick it goes back to for ever
+        self.period = 0
+
+    def _back(self, place: int, tick: int) -> None:
+        if self.repeats is None:
+            self.repeats, self.period = self.seen[place], tick - self.seen[place]
+            self.over = not self.period
+        self.at = place
+
+    def notes(self, tick: int):
+        """Everything that begins at this tick, as (note, gate, velocity, bend, pan, instrument)."""
+        while not self.over:
+            if self.wait:
+                self.wait -= 1
+                return
+            byte, value = self.data[self.at], self.data[self.at + 1]
+            if byte == 0xFE:
+                self.over = True
+            elif byte == 0xF9:
+                self.at += 1
+                if self.outer is None:
+                    self.outer = self.at
+                self.inner, self.turns = self.at, 0
+                self.seen.setdefault(self.at, tick)
+            elif byte == 0xF8:
+                self.turns += 1
+                if self.inner is None:
+                    if self.outer is None:
+                        self.over = True
+                    else:
+                        self._back(self.outer, tick)
+                elif not value:
+                    self._back(self.inner, tick)
+                elif self.turns < value:
+                    self.at = self.inner
                 else:
-                    notes.append([time, gate, pitch, velocity * volume / 127 / 127, instrument, pan, ((0, bend),)])
-                tied = gate > length > 0
+                    self.at, self.inner = self.at + 2, None
+            elif byte in (0xF6, 0xF7, 0xFA, 0xFC, 0xFD):
+                self.at += 2
+                if byte == 0xFA:
+                    self.pan = value
+                elif byte == 0xFC:
+                    self.instrument = value
+                elif byte == 0xFD:
+                    self.bend = value
+                elif byte == 0xF6:
+                    self.room = value
+            elif byte > 0xF0:
+                raise ValueError(f"unknown music command {byte:02X}")
             else:
-                tied = False
-            time += length
-        later = time
-        for i in range(len(notes) - 1, -1, -1):  # notes that start together are one chord
-            if i + 1 < len(notes) and notes[i + 1][0] > notes[i][0]:
-                later = notes[i + 1][0]
-            notes[i].append(max(later - notes[i][0], notes[i][1]))
-        return notes, time if turn is None else turn, time
+                self.at += 1
+                if byte < 0x80:
+                    self.length, self.at = value, self.at + 1
+                    if byte:
+                        self.gate, self.velocity = self.data[self.at], self.data[self.at + 1]
+                        self.at += 2
+                self.wait = self.length
+                if byte & 0x7F:
+                    yield byte & 0x7F, self.gate or 256, self.velocity, self.bend, self.pan, self.instrument
+
+
+@dataclass
+class Voice:
+    """One sound on one of the chip's eight voices. Times are in ticks."""
+
+    track: int
+    note: int
+    start: int
+    instrument: Instrument
+    left: int  # ticks until it ends
+    changes: list[tuple[int, float, tuple[int, int]]]  # (when, speed, loudness left and right)
+    ended: int | None = None
+    cut: int | None = None  # when another note takes its voice
+    order: int = 0  # who is oldest
+    rings: bool = False  # drums do not fall silent when they end, only when another note takes their voice
+
+
+class Song:
+    """The voices of a song, from its beginning to `end`; it repeats from `loop`, or plays once if they are equal."""
+
+    AFTER = TICKS * 8  # ticks looked at past the end, to see which note cuts off which
+
+    def __init__(self, data: bytes, number: int, bank: Bank | None = None) -> None:
+        self.bank = bank or Bank(data)
+        place = song_places(data)[number]
+        body = place + 2
+        self.tempo = data[body]  # beats per minute
+        self.starts = [body + _word(data, body + 1 + i * 2) for i in range(MUSIC_TRACKS)]
+        self.data = data
+        self.loop, self.end = self._length()
+        self.voices = self._play()
+
+    def _length(self) -> tuple[int, int]:
+        spans, last = [], 0
+        for start in self.starts:
+            track, tick = Track(self.data, start), 0
+            while not track.over and track.repeats is None and tick < 100000:
+                for _ in track.notes(tick):
+                    pass
+                tick += 1
+            if track.period:
+                spans.append((track.repeats, track.repeats + track.period))
+            last = max(last, tick)
+        return max(spans, key=spans.count) if spans else (last, last)
+
+    def _play(self) -> list[Voice]:
+        tracks = [Track(self.data, start) for start in self.starts]
+        tracks[0].room = 2
+        voices: list[Voice | None] = [None] * VOICES  # who sounds, or sounded last
+        idle = [0] * VOICES  # since when it is free
+        out: list[Voice] = []
+        stamp = 0
+
+        def sounding(track=None):
+            return [i for i, v in enumerate(voices) if v and v.ended is None and track in (None, v.track)]
+
+        for tick in range(self.end + (self.AFTER if self.loop < self.end else 0)):
+            for i in sounding():
+                voices[i].left -= 1
+                if not voices[i].left:
+                    voices[i].ended = idle[i] = tick
+            for number in TRACK_ORDER:
+                for note, gate, velocity, bend, pan, name in tracks[number].notes(tick):
+                    instrument = self.bank.instrument(name, note)
+                    change = tick, self.bank.speed(instrument, note, bend), self.bank.sides(pan, velocity)
+                    mine = sounding(number)
+                    held = next((i for i in mine if name & LEGATO or voices[i].note == note), None)
+                    if held is not None:
+                        voice = voices[held]
+                        voice.note, voice.left, voice.order = note, gate, stamp
+                        stamp += 1
+                        voice.changes.append(change)
+                        continue
+                    busy = sounding()
+                    if len(busy) < VOICES:  # the one that has been free for longest
+                        place = min((i for i in range(VOICES) if i not in busy), key=lambda i: (idle[i], -i))
+                    else:
+                        if tracks[number].room >= len(mine):  # somebody has more than their share
+                            mine = [i for i in busy if len(sounding(voices[i].track)) > tracks[voices[i].track].room] or mine
+                        place = min(mine or busy, key=lambda i: voices[i].order)
+                    if voices[place]:
+                        voices[place].cut = tick
+                        if voices[place].ended is None:
+                            voices[place].ended = tick
+                    voices[place] = Voice(number, note, tick, instrument, gate, [change], order=stamp, rings=name & 127 == DRUMS)
+                    stamp += 1
+                    out.append(voices[place])
+        return [voice for voice in out if voice.start < self.end]
 
 
 def _smoothing() -> list[tuple[float, float, float, float]]:
@@ -255,11 +368,8 @@ BELL = 0.55
 SMOOTHING = _smoothing()
 
 
-def play_sample(
-    sample, speed: float, count: int, fade: float = 1.0, bends=((0, 1.0),), held: int | None = None
-) -> list[float]:
-    """`count` samples at our rate, played at `speed` times 32 kHz, fading by `fade` per second, and by TAIL once it
-    has been `held` that many samples. bends: (from which of our samples, change of speed)."""
+def play_sample(sample, speed: float, count: int, bends=((0, 1.0),)) -> list[float]:
+    """`count` samples at our rate, played at `speed` times 32 kHz. bends: (from which of our samples, change of speed)."""
     data, loop = sample
     step = speed * SAMPLE_RATE / RATE
     if loop is not None:
@@ -274,21 +384,73 @@ def play_sample(
         for _ in range(start, min(stop, count)):
             whole = int(place)
             if whole >= end:
-                break
+                return out
             a, b, c, d = SMOOTHING[int((place - whole) * 256)]
             out.append(data[whole - 1] * a + data[whole] * b + data[whole + 1] * c + data[whole + 2] * d)
             place += pace
-    count = len(out)
-    if fade < 1 or held is not None:
-        size = RATE // 100
-        for start in range(0, count, size):
-            level = fade ** (start / RATE)
-            if held is not None and start > held:
-                level *= TAIL ** ((start - held) / RATE)
-            out[start : start + size] = [value * level for value in out[start : start + size]]
-    ending = min(count, int(RELEASE * RATE))
-    for i in range(ending):
-        out[count - 1 - i] *= i / ending
+    return out
+
+
+def noise(note: int, count: int) -> list[float]:
+    """The chip's noise: a row of random bits, a new one every so many samples."""
+    every, bits, out = STEPS[note & 31] or count, 0x4000, []
+    while len(out) < count:
+        bits = bits >> 1 | ((bits ^ bits >> 1) & 1) << 14
+        out += [float(bits if bits < 0x4000 else bits - 0x8000)] * every
+    return out[:count]
+
+
+def envelope(attack: int, sustain: int, count: int) -> list[float]:
+    """Loudness 0-1 for every GRAIN samples: up, down to a level, then slowly on down."""
+    rates = STEPS[(attack & 15) * 2 + 1], STEPS[(attack >> 4 & 7) * 2 + 16], STEPS[sustain & 31]
+    rise = 1024 if attack & 15 == 15 else 32
+    level, stage, floor = 0, 0, ((sustain >> 5) + 1) * 256
+    out, due = [], rates[0]
+    for now in range(0, count, GRAIN):
+        while due and due <= now + GRAIN:
+            if stage == 0:
+                level += rise
+                if level >= 0x7E0:
+                    level, stage = min(level, 0x7FF), 1
+            else:
+                level = max(0, level - ((level - 1 >> 8) + 1))
+            if stage == 1 and level <= floor:
+                stage = 2
+            due = due + rates[stage] if rates[stage] and level else 0
+        out.append(level / 2048)
+        if not level and stage:
+            break
+    return out
+
+
+def sound_of(bank: Bank, instrument: Instrument, note: int, bends, count: int) -> list[float]:
+    """A note without its ending, for up to `count` samples. bends: (our sample, speed)."""
+    frame = FRAME * RATE
+    first = bends[0][1]
+    points = [(at, speed / first) for at, speed in bends]
+    if any(instrument.wave):
+        base, waves = list(points), []
+        place, now = 0, (instrument.delay or 256) * frame
+        while now < count:
+            waves.append((int(now), 1 + instrument.wave[place] / 256))
+            place = place + 1 if place + 1 < len(instrument.wave) else max(0, instrument.again)
+            now += frame
+        times = sorted({at for at, _ in base} | {at for at, _ in waves})
+        points, at_base, at_wave = [], 0, -1
+        for time in times:
+            while at_base + 1 < len(base) and base[at_base + 1][0] <= time:
+                at_base += 1
+            while at_wave + 1 < len(waves) and waves[at_wave + 1][0] <= time:
+                at_wave += 1
+            points.append((time, base[at_base][1] * (waves[at_wave][1] if at_wave >= 0 else 1)))
+    shape = envelope(instrument.attack, instrument.sustain, count)
+    count = min(count, len(shape) * GRAIN)
+    if instrument.slot == NOISE:
+        out = noise(note, count)
+    else:
+        out = play_sample(bank.samples[instrument.slot], first, count, points)
+    for i, level in enumerate(shape):
+        out[i * GRAIN : (i + 1) * GRAIN] = [value * level for value in out[i * GRAIN : (i + 1) * GRAIN]]
     return out
 
 
@@ -305,51 +467,90 @@ def _echo(side: list[float], loop: int) -> list[float]:
 
 
 def tick_seconds(tempo: int) -> float:
-    return TIMER * 60 // (tempo * TICKS) / TIMER * QUICKER
+    return TIMER * 60 // (tempo * TICKS) / TIMER
+
+
+def _pcm(sides) -> bytes:
+    out = array("h", bytes(len(sides[0]) * 4))
+    for offset, side in enumerate(sides):
+        out[offset::2] = array("h", [max(-32767, min(32767, int(value * GAIN))) for value in side])
+    return out.tobytes()
 
 
 def render(data: bytes, number: int) -> tuple[bytes, int]:
     """The song once through, as 16-bit stereo, and the byte it repeats from."""
-    song, samples = Song(data, number), load_samples(data)
+    song = Song(data, number)
     per_tick = tick_seconds(song.tempo) * RATE
     total, loop = int(song.end * per_tick), int(song.loop * per_tick)
     if loop == total:
         loop = total = total + RATE // 2  # room for the last notes to ring
     sides = [0.0] * total, [0.0] * total
-    voices: dict = {}
-    for start, length, note, volume, instrument, pan, bends, room in song.notes:
-        if instrument == DRUMS:
-            if note not in KIT:
-                continue
-            slot, semitones, louder = KIT[note]
-            speed, bends, held, fade = 2 ** (semitones / 12), ((0, 0.0),), None, SNARE_FADE if note in SNARES else DRUM_FADE
-        else:
-            slot, speed = instrument, 2 ** ((note - TUNING.get(instrument, 72)) / 12)
-            louder = LEVELS.get(instrument, 0)
-            held, fade = int(length * per_tick), FADES.get(instrument, FADE_PER_SECOND)
-        count = min(int(room * per_tick), (held or 0) + LONGEST)
-        if slot not in samples or count <= 0:
+    known: dict = {}
+    frame = FRAME * RATE
+    for voice in song.voices:
+        begin = int(voice.start * per_tick)
+        ended = int((voice.ended if voice.ended is not None else song.end + song.AFTER) * per_tick) - begin
+        ringing = LONGEST if voice.rings else ended + int(16 * frame)
+        count = min(ringing, int(voice.cut * per_tick) - begin if voice.cut is not None else ringing, LONGEST)
+        if count <= 0:
             continue
-        key = slot, speed, count, bends, held
-        if key not in voices:
-            voices[key] = play_sample(
-                samples[slot], speed, count, fade,
-                [(int(tick * per_tick), 2 ** (bend / 12)) for tick, bend in bends], held,
-            )
-        voice, begin = voices[key], int(start * per_tick)
-        for side, share in zip(sides, (min(1, (127 - pan) / 64), min(1, pan / 64))):
-            level = volume * share * 10 ** (louder / 20)
-            part = [value * level for value in voice]
-            fits = part[: total - begin]
-            side[begin : begin + len(fits)] = map(add, side[begin : begin + len(fits)], fits)
-            rest = part[total - begin : total - begin + total - loop] if total > loop else []  # rings on
-            side[loop : loop + len(rest)] = map(add, side[loop : loop + len(rest)], rest)
-    sides = [_echo(side, loop) for side in sides]
-    peak = max(max(map(abs, side), default=0) for side in sides) or 1
-    out = array("h", bytes(total * 4))
-    for offset, side in enumerate(sides):
-        out[offset::2] = array("h", [int(value * 32000 / peak) for value in side])
-    return out.tobytes(), loop * 4
+        bends = [(voice.changes[0][0], voice.changes[0][1])]
+        for when, speed, _ in voice.changes[1:]:
+            if speed != bends[-1][1]:
+                bends.append((when, speed))
+        bends = tuple((int(when * per_tick) - begin, speed) for when, speed in bends)
+        noted = voice.note if voice.instrument.slot == NOISE else 0
+        key = voice.instrument, noted, bends, count
+        if key not in known:
+            known[key] = sound_of(song.bank, voice.instrument, noted, bends, count)
+        sound = known[key]
+        # its loudness changes with a tied note, and falls once it has ended
+        levels = [(int(when * per_tick) - begin, both) for when, _, both in voice.changes]
+        softer, now = FIRST_FALL, (int((begin + ended) / frame) + 1) * frame - begin
+        last = levels[-1][1]
+        while now < count and softer > 0.001 and not voice.rings:
+            levels.append((int(now), (last[0] * softer, last[1] * softer)))
+            softer, now = softer * FALL, now + frame
+        for (start, both), stop in zip(levels, [at for at, _ in levels[1:]] + [count]):
+            for side, loud in zip(sides, both):
+                level = loud * 127 / 256 / 128
+                part = [value * level for value in sound[start:stop]]
+                at = begin + start
+                fits = part[: max(0, total - at)]
+                side[at : at + len(fits)] = map(add, side[at : at + len(fits)], fits)
+                rest = part[len(fits) :] if total > loop else []  # rings on
+                at = loop + max(0, at - total)
+                rest = rest[: max(0, total - at)]
+                side[at : at + len(rest)] = map(add, side[at : at + len(rest)], rest)
+    return _pcm([_echo(side, loop) for side in sides]), loop * 4
+
+
+def render_effect(bank: Bank, number: int) -> bytes:
+    """A sound effect: one or two tracks that go by the frame, without echo."""
+    memory = bank.memory
+    body = _word(memory, EFFECTS_AT + number * 2)
+    out: tuple[list[float], list[float]] = [], []
+    for i in range(2):
+        start = _word(memory, body + i * 2)
+        if start >> 8 == 0xFF:
+            continue
+        track, tick, notes = Track(memory, body + start), 0, []
+        while not track.over and track.repeats is None and tick < 600:
+            for step in track.notes(tick):
+                notes.append((tick, *step))
+            tick += 1
+        for (when, note, gate, velocity, bend, pan, name), after in zip(notes, [n[0] for n in notes[1:]] + [10**6]):
+            instrument = bank.instrument(name, note)
+            begin, count = int(when * FRAME * RATE), int(min(gate, after - when) * FRAME * RATE)
+            voice = sound_of(bank, instrument, note, ((0, bank.speed(instrument, note, bend)),), count)
+            fade = min(len(voice), RATE // 125)  # the chip lets go within 8 ms
+            for k in range(fade):
+                voice[-1 - k] *= k / fade
+            for side, loud in zip(out, bank.sides(pan, velocity)):
+                side += [0.0] * (begin + len(voice) - len(side))
+                side[begin : begin + len(voice)] = [a + b * loud / 128 for a, b in zip(side[begin:], voice)]
+    size = max(map(len, out), default=0)
+    return _pcm([side + [0.0] * (size - len(side)) for side in out])
 
 
 def song_file(folder: Path, number: int) -> Path:
@@ -389,40 +590,29 @@ class Player:
         self.on = True
         pygame.mixer.set_reserved(1)
         self.music = pygame.mixer.Channel(0)
-        samples = load_samples(rom.data)
-        self.effects = {name: self._effect(samples, *how) for name, how in EFFECTS.items()}
-        notes: list[float] = []
-        for note, frames in PICKUP:
-            speed = 2 ** ((note - TUNING[PICKUP_SLOT]) / 12)
-            notes += play_sample(samples[PICKUP_SLOT], speed, int(frames / 60 * RATE))
-        self.effects["pickup"] = self._sound(notes, 0.35)
+        self.bank = Bank(rom.data)
+        self.effects: dict = {}
+        for number in EFFECTS.values():
+            self._effect(number)
 
-    def _effect(self, samples, slot: int, speed: float, loudness: float, seconds: float | None):
-        if seconds is None:
-            sample, seconds = (samples[slot][0], None), len(samples[slot][0]) / SAMPLE_RATE / speed
-            return self._sound(play_sample(sample, speed, int(seconds * RATE)), loudness)
-        count = int(seconds * RATE)
-        voice = play_sample(samples[slot], speed, count)
-        return self._sound([value * (1 - i / count) for i, value in enumerate(voice)], loudness)
-
-    def _sound(self, voice: list[float], loudness: float):
-        peak = max(map(abs, voice), default=1) or 1
-        sound = array("h", bytes(len(voice) * 4))
-        sound[0::2] = sound[1::2] = array("h", [int(value * 32000 * loudness / peak) for value in voice])
-        return self.pygame.mixer.Sound(buffer=sound.tobytes())
+    def _effect(self, number: int):
+        if number not in self.effects:
+            self.effects[number] = self.pygame.mixer.Sound(buffer=render_effect(self.bank, number))
+            self.effects[number].set_volume(LOUDNESS)
+        return self.effects[number]
 
     def mute(self) -> None:
         self.muted = not self.muted
         if self.on:
             self.music.set_volume(0 if self.muted else LOUDNESS)
 
-    def update(self, song: int | None, sounds: list[str]) -> None:
-        """Call once per game frame."""
+    def update(self, song: int | None, sounds: list) -> None:
+        """Call once per game frame. The sounds go by name or by their number in the ROM."""
         if not self.on:
             return
         for name in set(sounds):
             if not self.muted:
-                self.effects[name].play()
+                self._effect(EFFECTS.get(name, name)).play()
         if song != self.song:
             self.song, self.repeat = song, None
             self.music.stop()

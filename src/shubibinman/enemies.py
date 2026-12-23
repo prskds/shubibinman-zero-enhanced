@@ -1,6 +1,6 @@
 """The enemies of stage 1. Measurements are in docs/findings.md.
 
-Values marked PLACEHOLDER have not been measured. Health is counted as in the ROM (0x10B66 for the robot).
+Health is counted as in the ROM (0x10B66 for the robot).
 """
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ HEAVY = 100  # a blow at least this strong knocks down, unless the hero says oth
 UP_FRAMES = 10  # lies this long before getting up again
 LYING_FRAMES = 32  # then it explodes
 FLASH_FRAMES = 16  # it turns white for the last part of that
-NOTICE_HEIGHT = 48  # PLACEHOLDER: ignores heroes further above or below than this
 
 
 def pose(sequence: tuple[tuple[int, int], ...], time: int) -> int:
@@ -33,7 +32,7 @@ def length(sequence: tuple[tuple[int, int], ...]) -> int:
     return sum(duration for _, duration in sequence)
 
 
-LASTS = {"flame": 36, "bubble": 130, "burst": 30, "spear": 600, "spear down": 600}  # frames; the others fly on. PLACEHOLDER for bubbles
+LASTS = {"flame": 36, "burst": 30, "spear": 600, "spear down": 600}  # frames; the others fly on
 STICKS = 16  # a spear in a wall: ROM 0x1368F-0x136A8
 BOMBS = ("bomb",)  # go off when they touch the ground
 
@@ -168,7 +167,7 @@ class Enemy:
             self.facing = 1 if gap > 0 else -1
 
     def _walk(self, speed: float, world: World) -> bool:
-        """One step forwards, unless there is a wall or an edge (PLACEHOLDER: stays on its ledge)."""
+        """One step forwards, unless there is a wall or an edge: ROM 0x10CCC-0x10D67."""
         step = self.x + self.facing * speed
         if world.floor(step + self.facing * 8, self.y, self.y) is None or world.blocked(step, self.y):
             return False

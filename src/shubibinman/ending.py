@@ -8,41 +8,23 @@ from __future__ import annotations
 import pygame
 
 from .app import SCREEN
-from .blocks import read_block
-from .cave import Painter
-from .effects import EffectPainter
-from .hero import AZUKI, RAITA
 from .rom import Rom
-from .sprites import (
-    BOSS_PALETTE, DOCTOR, ENEMY_PALETTES, GALKO, HERO_PALETTE, NINJA, RABBIT, ROBOT, ROBOT_PALETTE,
-)
+from .stage import StagePainter, between
 from .stages import LayerRenderer, layer_infos, load_layer
-from .talks import AT_THE_END, Talk, TalkPainter, language
+from .talks import AT_THE_END, BOTH_HEROES, STAFF_ROLL, TalkPainter, language
 from .text import GOLD, MISSING, PLACE_TILES, WHITE, TextPainter
-from .tiles import decode_palette
 
 FPS = 60.0988
 WIDTH, HEIGHT = SCREEN
-HARBOUR, NIGHT, STREET, CITY = 124, 147, 122, 127  # maps
-NIGHT_TOP, CITY_TOP = 104, 112  # rows of those pictures at the top of the screen
-FLOOR, TOP = 384, 208
-SHIP_BLOCK, SHIP_PALETTE = 37, 0x2AA5A
-HARBOUR_END, ROLL_START, ROLL_END = 38.0, 41.0, 168.0  # seconds from the start; the talk made it longer
+HARBOUR, STREET = 124, 122  # maps
+HARBOUR_END, ROLL_START, ROLL_END = 38.0, 41.0, 168.0  # seconds; the scenes themselves take as long as they take
 HARBOUR_SONG, ROLL_SONG = 15, 16
 BLUE = ((8, 57, 90), (60, 170, 210), (150, 240, 255))
 PINK = ((90, 20, 50), (230, 110, 160), (255, 190, 220))
 FADE = 0.4
-TALK_FROM = 10.7  # when both have landed
-# until this many texts are over, the scene waits at this moment: before Kagemaru comes, before he leaves, before the balloon
-WAITS = ((4, 12.9), (9, 23.9), (11, 30.9), (12, 33.9))
-# with one hero alone nobody else comes: Raita leaves and the professor has the last word; from Azuki the professor sneaks away
-RAITA_WAITS, AZUKI_WAITS = ((9, 30.9), (10, 33.9)), ((6, 23.9), (10, 33.9))
 RANKING, RANKS = 0x29135, 90  # ROM: decimal, four bytes each, lowest digits first
 TABLE_START, TABLE_END, CLIMB_FRAMES, TABLE_ROWS = 171.0, 186.0, 4, 8  # the climb: 23 places in about 1.5 s
 GRAY = ((40, 40, 40), (100, 100, 100), (150, 150, 150))
-# the glow behind the city: height on the screen, colour
-DUSK = ((0, (0, 0, 8)), (24, (0, 1, 16)), (54, (2, 3, 34)), (72, (47, 6, 46)), (96, (115, 13, 59)), (224, (160, 20, 66)))
-
 # from, to, lines of (height, text, colors); spelled as in the original
 CARDS = (
     (43.5, 51.0, ((64, "KAIZOU TYOUJIN SHUBIBINMAN ZERO", WHITE), (96, "STAFF", BLUE))),
@@ -78,56 +60,9 @@ CARDS = (
     (159.5, 999.0, ((152, "COPYRIGHT (C)1994 NCS CORP.", WHITE),)),
 )
 
-# who, from, to, x at the start, x at the end, frames, frames a second, height above the ground at the top of a hop.
-# What they do during the roll is seen in the video a moment at a time; what lies between is ours.
-HARBOUR_CAST = (
-    ("doctor", 0.0, 38.0, 108, 108, (5,), 1, 0),
-    ("azuki", 9.0, 10.4, 400, 262, "fall", 1, 70), ("raita", 9.2, 10.6, 430, 298, "fall", 1, 70),
-    ("azuki", 10.4, 34.0, 262, 262, "stand", 1, 0), ("raita", 10.6, 34.0, 298, 298, "stand", 1, 0),
-    ("kage", 13.0, 14.6, -20, 60, (3, 4, 5, 4), 12, 0), ("kage", 14.6, 24.0, 60, 60, (0,), 1, 0),
-    ("kage", 24.0, 25.6, 60, -30, (3, 4, 5, 4), 12, 0),
-    ("azuki", 34.0, 38.0, 262, 262, "lie", 1, 0), ("raita", 34.0, 38.0, 298, 298, "lie", 1, 0),
-)
-RAITA_CAST = (
-    ("doctor", 0.0, 38.0, 108, 108, (5,), 1, 0), ("raita", 9.2, 10.6, 430, 298, "fall", 1, 70),
-    ("raita", 10.6, 31.0, 298, 298, "stand", 1, 0), ("raita", 31.0, 32.4, 298, 440, "run", 1, 0),
-)
-AZUKI_CAST = (
-    ("doctor", 0.0, 24.0, 108, 108, (5,), 1, 0), ("doctor", 24.0, 27.0, 108, -40, (0, 1, 2, 1), 8, 0),
-    ("azuki", 9.0, 10.4, 400, 262, "fall", 1, 70), ("azuki", 10.4, 38.0, 262, 262, "stand", 1, 0),
-)
-ROLL_CAST = (
-    ("raita", 41.0, 56.0, 116, 116, "stand", 1, 0), ("azuki", 41.0, 56.0, 278, 278, "stand", 1, 0),
-    ("raita", 56.0, 58.0, 116, -40, "run", 1, 0), ("azuki", 56.0, 58.0, 278, 440, "run", 1, 0),
-    ("acrobat", 60.5, 64.0, 440, 250, (17, 18, 19, 20), 12, 0), ("acrobat", 64.0, 69.5, 250, 250, (12, 10), 2, 0),
-    ("acrobat", 69.5, 72.0, 250, 440, (17, 18, 19, 20), 12, 0),
-    ("kage", 70.0, 71.4, -30, 120, (3, 4, 5, 4), 12, 0), ("kage", 71.4, 77.0, 120, 120, (0,), 1, 0),
-    ("kage", 77.0, 78.4, 120, 120, (7,), 1, 130), ("kage", 78.4, 79.6, 120, -40, (3, 4, 5, 4), 12, 0),
-    ("azuki", 75.5, 79.5, 440, 178, "run", 1, 0), ("azuki", 79.5, 86.5, 178, 178, "stand", 1, 0),
-    ("raita", 86.0, 87.8, -30, 150, "run", 1, 0), ("azuki", 86.5, 90.0, 178, 178, "stand", 1, 0),
-    ("raita", 87.8, 90.0, 150, 150, "stand", 1, 0),
-    ("raita", 90.0, 104.0, 150, 150, "lie", 1, 0), ("azuki", 90.0, 101.0, 178, 178, "stand", 1, 0),
-    ("azuki", 101.0, 103.6, 178, 440, "run", 1, 0),
-    ("galko", 101.5, 104.0, -20, 124, (9, 10, 11, 12), 8, 0), ("galko", 104.0, 111.0, 124, 124, (1, 2), 2, 0),
-    ("galko", 111.0, 114.0, 124, -40, (9, 10, 11, 12), 8, 0), ("raita", 104.0, 106.0, 150, 150, "stand", 1, 0),
-    ("raita", 106.0, 108.5, 150, 440, "run", 1, 0),
-    ("doctor", 113.5, 121.5, 440, -40, (0, 1, 2, 1), 8, 0),
-    ("raita", 122.0, 124.0, -30, 184, "run", 1, 0), ("azuki", 122.0, 124.0, 440, 212, "run", 1, 0),
-    ("raita", 124.0, 129.0, 184, 184, "stand", 1, 0), ("azuki", 124.0, 129.0, 212, 212, "stand", 1, 0),
-    ("robot", 127.0, 129.4, -30, 184, (3, 2, 3, 4), 8, 0), ("robot2", 127.0, 129.4, 440, 212, (3, 2, 3, 4), 8, 0),
-    ("raita", 129.0, 130.6, 184, 184, "fall", 1, 80), ("azuki", 129.0, 130.6, 212, 212, "fall", 1, 80),
-    ("robot", 129.4, 130.2, 184, 184, (0,), 1, 0), ("robot2", 129.4, 130.2, 212, 212, (0,), 1, 0),
-    ("robot", 130.2, 131.8, 184, 60, (8,), 1, 0), ("robot2", 130.2, 131.8, 212, 340, (8,), 1, 0),
-    ("raita", 130.6, 145.0, 184, 184, "stand", 1, 0), ("azuki", 130.6, 145.0, 212, 212, "stand", 1, 0),
-    ("raita", 145.0, 147.6, 184, 450, "run", 1, 0), ("azuki", 145.0, 147.3, 212, 450, "run", 1, 0),
-    ("robot", 152.5, 155.5, -30, 126, (3, 2, 3, 4), 8, 0), ("robot2", 152.5, 155.5, 440, 274, (3, 2, 3, 4), 8, 0),
-    ("robot", 155.5, 999.0, 126, 126, (0, 9), 2, 0), ("robot2", 155.5, 999.0, 274, 274, (0, 9), 2, 0),
-)
-SETS = {
-    "raita": (RAITA.sprites, HERO_PALETTE), "azuki": (AZUKI.sprites, HERO_PALETTE), "kage": (NINJA, 0x0C58CB),
-    "galko": (GALKO, BOSS_PALETTE), "doctor": (DOCTOR, ENEMY_PALETTES[DOCTOR.name]), "robot": (ROBOT, ROBOT_PALETTE),
-    "robot2": (ROBOT, ROBOT_PALETTE), "acrobat": (RABBIT, 0x29DFB),
-}
+# The cards appear as the script calls for them, one group at a time; these are the times above at which each group begins.
+GROUPS = (43.5, 51.5, 56.5, 66.0, 71.0, 80.0, 91.0, 105.0, 112.0, 117.0, 124.5, 132.0, 145.5, 157.0, 999.0)
+LAST_CARD = 14 * 60  # frames the last one stays before the ranking comes
 
 
 def ranking(data: bytes) -> list[int]:
@@ -138,30 +73,30 @@ def ranking(data: bytes) -> list[int]:
 class EndingScene:
     """`done` once it is over, or when somebody presses a button after THE END (or Start before)."""
 
-    def __init__(self, rom: Rom, scores: tuple[int | None, int | None] = (0, 0)) -> None:
+    def __init__(self, rom: Rom, scores: tuple[int | None, int | None] = (0, 0), painter=None) -> None:
+        from .demo import SpritePainter
+
         self.data = data = rom.data
         self.scores = scores
         self.frames = 0
         self.done = False
-        self.sounds: list[str] = []
+        self.sounds: list = []
         self.previous: frozenset[str] = frozenset({"start"})
-        maps = {info.map: info for _, info in layer_infos(data)}
-        self.harbour, self.night, self.street, self.city = (
-            LayerRenderer(load_layer(data, maps[number])) for number in (HARBOUR, NIGHT, STREET, CITY)
-        )
+        self.maps = {info.map: info for _, info in layer_infos(data)}
+        self.renderers: dict[int, LayerRenderer] = {}
         self.text = TextPainter(data)
-        ship, colors = read_block(data, SHIP_BLOCK), decode_palette(data, SHIP_PALETTE)
-        self.ship = EffectPainter._picture(ship, colors, 0x00, 10, 4)
-        self.ship.fill((0, 0, 0, 0), (64, 16, 16, 16))  # a part of the next picture
-        self.balloon = EffectPainter._picture(ship, colors, 0x49, 3, 4)
-        self.rider = EffectPainter._picture(ship, colors, 0x4C, 2, 3)
-        self._cache: dict = {}
-        self.players = [number for number, score in enumerate(scores) if score is not None]
-        self.waits, self.cast = (WAITS, HARBOUR_CAST) if len(self.players) > 1 else \
-            ((RAITA_WAITS, RAITA_CAST), (AZUKI_WAITS, AZUKI_CAST))[self.players[0]]
-        self.talk = Talk(data, AT_THE_END, heroes=sum(number + 1 for number in self.players))
         self.window = TalkPainter(data)
+        self.painter = StagePainter(data, painter or SpritePainter(data), self._renderer)
+        self.players = [number for number, score in enumerate(scores) if score is not None]
+        there = sum(number + 1 for number in self.players)
+        self.harbour = between(data, AT_THE_END, HARBOUR, there, self._renderer(HARBOUR).layer, WIDTH)
+        self.roll = between(data, STAFF_ROLL, STREET, BOTH_HEROES, self._renderer(STREET).layer, WIDTH)
         self.ranking = ranking(data)
+
+    def _renderer(self, number: int) -> LayerRenderer:
+        if number not in self.renderers:
+            self.renderers[number] = LayerRenderer(load_layer(self.data, self.maps[number]))
+        return self.renderers[number]
 
     @property
     def time(self) -> float:
@@ -176,74 +111,62 @@ class EndingScene:
     def update(self, held: frozenset[str]) -> None:
         self.sounds = []
         pressed, self.previous = held - self.previous, held
-        talking = self.time >= TALK_FROM and not self.talk.done
-        if talking:
-            self.talk.update(pressed)
-        if not any(self.talk.number < count and self.time >= moment for count, moment in self.waits):
-            self.frames += 1
+        if not self.harbour.done:
+            self.harbour.update(pressed)
+            self.sounds = self.harbour.sounds
+            self.frames = min(self.frames + 1, int(HARBOUR_END * FPS) - 1)
+            if self.harbour.done:
+                self.frames = int(HARBOUR_END * FPS) + 1
+            return
+        self.frames += 1
         if self.time >= TABLE_START:
             self.done = bool(pressed) or self.time > TABLE_END
-        elif not talking and ("start" in pressed or pressed and self.time > ROLL_END - 8):
-            self.frames = int(TABLE_START * FPS) + 1
+        elif self.time >= ROLL_START:
+            self.roll.update(())
+            self.frames = min(self.frames, int(ROLL_END * FPS))
+            since = self.roll.frames - self.roll.cards[-1][0] if len(self.roll.cards) == len(GROUPS) - 1 else 0
+            if "start" in pressed or pressed and since > LAST_CARD // 2 or since > LAST_CARD:
+                self.frames = int(TABLE_START * FPS) + 1
 
-    def _figure(self, who: str, frame: int, turned: bool):
-        key = who, frame, turned
-        if key not in self._cache:
-            sprites, palette = SETS[who]
-            picture, (x, y) = Painter.set_picture(self.data, sprites, frame, decode_palette(self.data, palette))
-            if turned:
-                picture, x = pygame.transform.flip(picture, True, False), picture.get_width() - x
-            self._cache[key] = picture, x, y
-        return self._cache[key]
-
-    def _frame(self, who: str, frames, rate: int, since: float) -> int:
-        moves = {"raita": RAITA, "azuki": AZUKI}.get(who)
-        if isinstance(frames, str):
-            if frames == "run":
-                return moves.run[int(since * 10) % len(moves.run)]
-            return {"stand": moves.stand, "lie": moves.lying, "fall": moves.jump}[frames]
-        return frames[int(since * rate) % len(frames)]
-
-    def _draw_cast(self, screen: pygame.Surface, cast) -> None:
-        for who, begin, end, x0, x1, frames, rate, hop in cast:
-            if not begin <= self.time < end:
-                continue
-            part = (self.time - begin) / (end - begin)
-            up = hop * (1 - (2 * part - 1) ** 2) if hop else 0
-            left = x1 < x0 if x0 != x1 else x0 > WIDTH // 2
-            picture, x, y = self._figure(who, self._frame(who, frames, rate, self.time - begin), left)
-            screen.blit(picture, (int(x0 + (x1 - x0) * part) - x, int(FLOOR - TOP - up) - y))
+    @property
+    def card_time(self) -> float:
+        """Where in the list of cards the roll is."""
+        cards = self.roll.cards
+        if not cards:
+            return 0.0
+        begin, end = GROUPS[len(cards) - 1 : len(cards) + 1]
+        since = (self.roll.frames - cards[-1][0]) / FPS
+        length = (self.roll.signal - cards[-1][0]) / FPS
+        if end > 900 or not length:
+            return begin + since
+        return begin + since * (end - begin) / length if since < length else end - 0.01
 
     def draw(self, screen: pygame.Surface) -> None:
         screen.fill((0, 0, 0))
         time = self.time
-        if time < HARBOUR_END:
-            self._draw_dusk(screen)
-            self.night.draw(screen, 0, NIGHT_TOP, wrap=True)
-            self._draw_ship(screen, time)
-            self.harbour.draw(screen, 0, TOP + 8)
-            self._draw_cast(screen, self.cast)
-            self._shade(screen, min(time, HARBOUR_END - time) / FADE)
-            if time >= TALK_FROM and not self.talk.done:
-                self.window.draw(screen, self.talk.say, self.talk.shown)
+        if not self.harbour.done:
+            self._draw_stage(screen, self.harbour)
         elif time >= ROLL_START:
-            self.city.draw(screen, 40, CITY_TOP, wrap=True)
-            self.street.draw(screen, 40, TOP)
-            self._draw_cast(screen, ROLL_CAST)
+            self._draw_stage(screen, self.roll)
             screen.fill((150, 150, 160), special_flags=pygame.BLEND_RGB_MULT)  # the original turns the light down too
-            self._shade(screen, (time - ROLL_START) / FADE)
             if time >= TABLE_START:
                 screen.fill((150, 150, 160), special_flags=pygame.BLEND_RGB_MULT)
                 self._draw_table(screen, int((time - TABLE_START) * FPS) // CLIMB_FRAMES)
                 self._shade(screen, (TABLE_END - time) / FADE)
                 return
+            now = self.card_time
             for begin, end, lines in CARDS:
-                if begin <= time < end:
-                    self._draw_card(screen, lines, time - begin, end - time)
+                if begin <= now < end:
+                    self._draw_card(screen, lines, now - begin, end - now)
             for number, (score, x) in enumerate(zip(self.scores, (30, WIDTH - 62))):
                 if score is None:
                     continue
                 self.text.write(screen, f"{score:6}", x, 1)
+
+    def _draw_stage(self, screen: pygame.Surface, stage) -> None:
+        self.painter.background(screen, stage)
+        self.painter.cast(screen, stage)
+        self.painter.finish(screen, stage, self.window)
 
     def _draw_table(self, screen, climbed: int) -> None:
         """One list with both players in it, shown twice; each side scrolls up from the end to its own player."""
@@ -274,23 +197,6 @@ class EndingScene:
         mine, other = self.scores[player], self.scores[1 - player]
         other = -1 if other is None else other
         return 1 + sum(score >= mine for score in self.ranking) + (other > mine or other == mine and player == 1)
-
-    @staticmethod
-    def _draw_dusk(screen: pygame.Surface) -> None:
-        for (y0, low), (y1, high) in zip(DUSK, DUSK[1:]):
-            for y in range(y0, y1):
-                part = (y - y0) / (y1 - y0)
-                screen.fill([int(a + (b - a) * part) for a, b in zip(low, high)], (0, y, WIDTH, 1))
-
-    def _draw_ship(self, screen: pygame.Surface, time: float) -> None:
-        if time < 7:  # it flies off, smaller and smaller
-            size = max(0.15, 1 - time / 8)
-            ship = pygame.transform.scale(self.ship, (int(80 * size), int(32 * size)))
-            screen.blit(ship, (int(300 - time * 34), int(52 - time * 5)))
-        if time > 31 and len(self.players) > 1:
-            x, y = 330 - (time - 31) * 8, 70 - (time - 31) * 12
-            screen.blit(self.balloon, (int(x), int(y)))
-            screen.blit(self.rider, (int(x) - 4, int(y) + 28))
 
     def _draw_card(self, screen: pygame.Surface, lines, since: float, left: float) -> None:
         shown = int(since * 24)  # it is typed letter by letter, and goes the same way

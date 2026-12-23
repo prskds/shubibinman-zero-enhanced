@@ -75,6 +75,19 @@ def show(part):
                 for l in q.lines:
                     for c in l:
                         if T.letter(c):R.blit(T.letter(c),(0,0))
+    elif part>=5:  # the scenes acted out, one level each; and the first boss turning red
+        from shubibinman import demo,areas,talks
+        for n,a in enumerate(areas.AREAS):
+            if a.level!=part-4:continue
+            for two in(False,True):
+                g=demo.DemoScene(r,a.level);g.start(two);g.enter(n)
+                if a.name in talks.AFTER:g.talks.append(g._scene_here(talks.AFTER[a.name]))
+                for t in range(6000):
+                    if not g.talks:break
+                    g.update(frozenset({'Y'} if t%4<2 else ()))
+                    if t%3==0:g.draw(R)
+                if part==5:
+                    for i in g.boss_painter.pictures.values():R.blit(i[0] if isinstance(i,tuple) else i,(0,0))
     else:
         T=text.TextPainter(r.data)
         T.tiles_at(R,text.PLACE_TILES,0,0)
@@ -116,7 +129,7 @@ def frames(_):
 if __name__=='__main__':
     t=time.time()
     with Pool(9) as p:
-        a=p.map_async(tiles,[0]);b=p.map_async(frames,[0]);P=dict(p.imap_unordered(play,range(40)));P.update(p.map(show,range(5),1));T=a.get()[0];F=b.get()[0]
+        a=p.map_async(tiles,[0]);b=p.map_async(frames,[0]);P=dict(p.imap_unordered(play,range(40)));P.update(p.map(show,range(11),1));T=a.get()[0];F=b.get()[0]
     if os.path.exists(S+'hdc.pkl'):  # what an earlier run met and this one did not
         for k,v in pickle.load(open(S+'hdc.pkl','rb'))[0].items():P.setdefault(k,{});[P[k].setdefault(a,b) for a,b in v.items()]
     pickle.dump((P,T,F),open(S+'hdc.pkl','wb'))

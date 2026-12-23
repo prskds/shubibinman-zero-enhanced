@@ -180,13 +180,14 @@ AFTER = {
     "gallery": 0xB340, "machine room": 0xB91A, "stage": 0xC322, "last duel": 0xC593, "reactor": 0xCBA8,
 }
 LABORATORY, HARBOUR, HIDEOUT, CORRIDOR, DECK = 189, 124, 138, 146, 103  # maps
-VIEWS = {LABORATORY: (0, 210), HARBOUR: (0, 200), HIDEOUT: (100, 180), CORRIDOR: (0, 170), DECK: (1100, 150)}  # which part of those maps is seen: left, top
+WRECK, HULL = 96, 142
 BETWEEN = {  # on the way to an area, somewhere else: script, map
     "museum": ((0x9E76, LABORATORY),), "forest": ((0xA550, LABORATORY),),
-    "palace": ((0xAE82, LABORATORY), (0xAF5B, HARBOUR)), "machine room": ((0xB39A, HIDEOUT),), "hull": ((0xC05F, HARBOUR),),
+    "palace": ((0xAE82, LABORATORY), (0xAF5B, HARBOUR)), "machine room": ((0xB39A, HIDEOUT),), "hull": ((0xC05F, HARBOUR), (0xBDA6, HULL)),
     "reactor": ((0xC70A, CORRIDOR),), "iron face": ((0xCD59, DECK),),
 }
-AT_THE_END = 0xD086  # in the ending
+ELSEWHERE_AFTER = {"machine room": WRECK}  # what is said after that boss happens on a map of its own
+AT_THE_END, STAFF_ROLL = 0xD086, 0xD76F  # in the ending
 
 
 class TalkPainter:
@@ -247,46 +248,3 @@ class TalkPainter:
                 if letter:
                     screen.blit(letter, (left + self.MARGIN + FACE + 8 + column * LETTER, top + self.MARGIN + row * LETTER))
             shown -= len(line)
-
-
-class Talk:
-    """One talk on the screen. A or jump hurries it along, Enter leaves it out."""
-
-    SHORTEST, LONGEST = 40, 120  # frames a text stays when all of it is there; the original goes on after 15 to 460
-
-    def __init__(self, data: bytes, start: int, place: int | None = None, heroes: int = BOTH_HEROES) -> None:
-        self.said = Script(data, start, heroes).said
-        self.place = place  # the map it happens on, if not the present one
-        self.number, self.time = 0, 0
-
-    @property
-    def done(self) -> bool:
-        return self.number >= len(self.said)
-
-    @property
-    def say(self) -> Say:
-        return self.said[self.number]
-
-    @property
-    def song(self) -> int | None:
-        return self.said[min(self.number, len(self.said) - 1)].song if self.said else None
-
-    @property
-    def shown(self) -> int:
-        """How many characters are there so far."""
-        return self.time // self.say.each(self.say.shown_lines() is not self.say.lines)
-
-    def update(self, pressed) -> None:
-        if self.done:
-            return
-        if "start" in pressed:
-            self.number = len(self.said)
-            return
-        self.time += 1
-        whole = self.say.frames()
-        hurry = bool({"A", "B", "Y"} & set(pressed))
-        if self.time < whole:
-            if hurry:
-                self.time = whole
-        elif hurry or self.time >= whole + max(self.SHORTEST, min(self.LONGEST, self.say.pause)):
-            self.number, self.time = self.number + 1, 0

@@ -1,16 +1,17 @@
 """The enemies and bosses of level 2: the museum and the aquarium.
 
 How they look and what they do is from video B, 347-670 s; see docs/findings.md.
-Values marked PLACEHOLDER have not been measured.
 """
 from __future__ import annotations
+
+import math
 
 import pygame
 
 from .blocks import read_block
 from .effects import EFFECT_BLOCK, EFFECT_PALETTE, EffectPainter
 from .enemies import HEAVY, LYING_FRAMES, Enemy, Missile, launch, length, pose
-from .hero import SOLID, World
+from .hero import PLATFORM, SOLID, World
 from .pieces import Figures
 from .sprites import DINOSAUR, HERO_PALETTE, NINJA
 from .tiles import decode_palette
@@ -19,6 +20,24 @@ DINOSAUR_PALETTE, IDOL_PALETTE, NINJA_PALETTE = 0x29795, 0x29775, 0xC58CB
 POT_BLOCK, OCTOPUS_BLOCK = 6, 23
 OCTOPUS_PALETTE, WATER_PALETTE = 0x1DCEA, 0x1DCCA
 OCTOPUS_FIGURES = 0x1DA46
+
+
+class Flame(Missile):
+    """Sinks to the ground and creeps along it, each a little differently: ROM 0x0AA9E-0x0AC72."""
+
+    SLOWING, LIFT, TURN = 1 / 32, 1 / 64, 43 / 512 * math.tau
+
+    def __init__(self, x: float, y: float, way: int, number: int) -> None:
+        angle = number * self.TURN
+        super().__init__("flame", x, y, 2 * way + math.sin(angle) / 4, 1 - math.cos(angle) / 4, -self.LIFT)
+
+    def update(self) -> None:
+        self.speed_x = max(0.0, abs(self.speed_x) - self.SLOWING) * (1 if self.speed_x > 0 else -1)
+        super().update()
+
+    def act(self, world: World, target) -> None:
+        if world.kind(self.x, self.y + 1) & PLATFORM:
+            self.y, self.speed_y = self.y - 1, 0.0
 
 
 class Dinosaur(Enemy):
@@ -32,7 +51,7 @@ class Dinosaur(Enemy):
     WARM_UP = ((6, 10), (3, 13)) + ((4, 3), (3, 3)) * 4 + ((4, 3),)  # its throat glows first
     FIRE_FRAMES, COOL_FRAMES = 100, 50
     FLAME_FRAMES = 4  # a new flame this often
-    FLAME_SPEED, FLAME_DROP = 1.7, 0.15  # by eye: the real ones start at 2 or a little more and slow down
+    flames = 0  # breathed so far
 
     def _own_frame(self) -> int:
         if self.state == "warm":
@@ -47,8 +66,8 @@ class Dinosaur(Enemy):
                 self._enter("fire")
         elif self.state == "fire":
             if self.time % self.FLAME_FRAMES == 0:
-                self.missiles = [Missile("flame", self.x + self.facing * 18, self.y - 18,
-                                         self.facing * self.FLAME_SPEED, self.FLAME_DROP, 0.0)]
+                self.flames += 1
+                self.missiles = [Flame(self.x + self.facing * 8, self.y - 16, self.facing, self.flames)]
             if self.time >= self.FIRE_FRAMES:
                 self._enter("cool")
         elif self.state == "cool":
@@ -189,9 +208,8 @@ class BossBase:
 
     is_boss, white, striking, fist = True, False, False, None
     worth = 0  # points for whoever beats it; most give something to both heroes instead, see demo.py
-    name, bar_width = "", 83
+    name, bar_width = "", 80  # one for every step of the bar: ROM 0x1D43F-0x1ED01
     health = full = 1
-    BAR_FRAMES = 75
 
     def __init__(self, x: float, y: float) -> None:
         self.x, self.y = float(x), float(y)
@@ -202,7 +220,7 @@ class BossBase:
 
     @property
     def bar(self) -> float:
-        return min(self.health / self.full, self.age / self.BAR_FRAMES)
+        return min(self.health / self.full, self.age / self.bar_width)
 
     def _enter(self, state: str) -> None:
         self.state, self.time = state, 0
@@ -218,7 +236,7 @@ class Fighter(BossBase, Enemy):
     """A boss who fights like the heroes: what being hit does to him (ROM 0x146D4-0x14870, the same for all four)."""
 
     KNOCK_X, KNOCK_Y, BOUNCE_Y, SLOW = 2.0, -5.0, -2.0, 0.125
-    FLINCH_FRAMES, LYING_FRAMES, DYING_FRAMES = 11, 10, 60  # the last is a PLACEHOLDER
+    FLINCH_FRAMES, LYING_FRAMES, DYING_FRAMES = 11, 10, 1  # the fight is over as soon as he lies still: ROM 0x1486E
     SAFE = 30  # nothing hurts him for so long after getting up
     HURT_POSES = {"flinch": 27, "knocked": 32, "beaten": 32, "lying": 31, "gone": 31}
 
@@ -448,7 +466,7 @@ class Octopus(BossBase):
     """A machine that comes up out of the water, here and there, between two long necks (ROM 0x15826-0x15A69)."""
 
     name = "TAKO"  # octopus
-    painter, bar_width = "museum", 110  # the bar is longer than the others; PLACEHOLDER: by how much
+    painter, bar_width = "museum", 104
     full = 2000  # ROM 0x15865
     half, box = 24, (-24, 48, -44, 88)
     TOP, BOTTOM = 384, 432
@@ -638,7 +656,8 @@ class MuseumPainter:
         self.crowns = [cut(pots, hero, 0x00, 3, 2), cut(pots, hero, 0x03, 3, 2)]
         self.body, self.lid = cut(pots, hero, 0x20, 2, 2), cut(pots, hero, 0x22, 2, 2)
         self.bubbles = [cut(pots, hero, 0x4A, 1, 1), cut(pots, hero, 0x4B, 1, 1)]
-        self.flames = [cut(effects, fire, 0x66, 1, 2), cut(effects, fire, 0x65, 1, 2), cut(effects, fire, 0x60, 2, 2)]
+        self.flames = [cut(effects, fire, 0x67, 1, 1), cut(effects, fire, 0x77, 1, 1)]  # ROM 0x1C2F1
+        self.flames += [cut(effects, fire, tile, 1, 2) for tile in (0x66, 0x65, 0x62, 0x61, 0x60)]
         self.white_ball = cut(parts, red, 0xB8, 1, 1)
         self.octopus, self.foam = (Figures(data, OCTOPUS_FIGURES, parts, colors) for colors in (red, water))
         self._white: dict[int, pygame.Surface] = {}
@@ -688,9 +707,9 @@ class MuseumPainter:
     def draw_missile(self, screen: pygame.Surface, missile: Missile, left: int, top: int) -> bool:
         """False if it is not one of these."""
         if missile.kind == "flame":
-            picture = self.flames[min(2, missile.time // 9)]
+            picture = self.flames[min(len(self.flames) - 1, missile.time // 4)]
         elif missile.kind == "bubble":
-            picture = self.bubbles[missile.time // 12 % 2]
+            picture = self.bubbles[missile.time // 5 % 2]
         elif missile.kind == "white":
             picture = self.white_ball
         else:

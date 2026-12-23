@@ -25,7 +25,8 @@ DUST = tuple((f"dust{i}", 4) for i in range(4))
 BLAST = (("dot", 4), ("ball", 4), ("fire0", 4), ("fire1", 4), ("fire2", 4), ("fire3", 4), ("fire4", 8))
 BLAST_PIECES, BLAST_RADIUS, BLAST_SPEED = 8, 10, 2.0
 SHOT_SPEED = 8
-SHOT_POSE_FRAMES = 2
+SHOT_POSE_FRAMES = 3
+BALL_TILE = 0x90  # turned round and round by mirroring: ROM 0x1C671
 
 
 class Effect:
@@ -72,6 +73,7 @@ class Shot:
         self.x, self.y, self.direction = x, y, direction
         self.speed, self.damage = speed, damage  # None: a whole charge shot
         self.time = 0
+        self.strikes = self.stop = 0  # it strikes several times and stays for a moment after each
 
     def update(self) -> None:
         self.time += 1
@@ -86,6 +88,8 @@ class EffectPainter:
             name: self._picture(tiles, hero if name.startswith("shot") else effect, *place)
             for name, place in PICTURES.items()
         }
+        ball = self._picture(tiles, effect, BALL_TILE, 1, 1)
+        self.balls = [pygame.transform.flip(ball, *way) for way in ((False, False), (True, False), (True, True), (False, True))]
         tools, colors = read_block(data, PICK_BLOCK), decode_palette(data, ROBOT_PALETTE)
         self.picks = [self._picture(tools, colors, first, 2, 2) for first in PICKS]
 
@@ -116,6 +120,6 @@ class EffectPainter:
         if missile.kind == "pick":
             picture = self.picks[missile.time // PICK_POSE_FRAMES % len(self.picks)]
         else:
-            picture = self.pictures["dot"]  # PLACEHOLDER: the real one is white with a pink edge
+            picture = self.balls[missile.time // 2 % 4]
         width, height = picture.get_size()
         screen.blit(picture, (int(missile.x) - left - width // 2, int(missile.y) - top - height // 2))

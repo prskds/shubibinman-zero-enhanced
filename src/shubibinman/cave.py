@@ -1,7 +1,6 @@
 """The enemies, traps and bosses of level 4: the lava cave, the train and the factory.
 
 How they look and what they do is from the longplay in docs/findings.md, 1084-1420 s.
-Values marked PLACEHOLDER have not been measured.
 """
 from __future__ import annotations
 
@@ -372,7 +371,7 @@ class Nore(Mover):
 class Master(BossBase):
     """The clown in a flying cup, behind three turning hammers (ROM 0x16990-0x16CF1)."""
 
-    name, painter, bar_width = "MASTER", "cave", 195
+    name, painter, bar_width = "MASTER", "cave", 192
     full = 1800  # ROM 0x169C4
     half, box, pushes = 16, (-16, 32, -16, 32), False
     START_X, BOTTOM, HOVER, CLIMB = 256, 512, 256, 2

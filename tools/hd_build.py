@@ -104,5 +104,6 @@ if __name__=='__main__':
             z=mask(a,b,A)
             if z:A.setdefault(*z)
     print('with tiles',len(A),round(time.time()-t),'s')
+    if os.path.exists(S+'scenery.pkl'):A.update(pickle.load(open(S+'scenery.pkl','rb')))  # by hd_scenery.py
     if os.path.exists(S+'redrawn.pkl'):A.update(pickle.load(open(S+'redrawn.pkl','rb')))  # by hd_redrawn.py
     b=H.make_book(A);os.makedirs(ROOT+'/hd',exist_ok=True);open(ROOT+'/hd/everything.patch','wb').write(b);print(len(b)//1000,'KB',round(time.time()-t),'s')

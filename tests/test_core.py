@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from shubibinman import (
     app, areas, blocks, boss, cave, contact, controls, demo, effects, enemies, english, forest, fortress, game, hd, hero, items,
-    movers, museum, opening, palace, placements, planner, rom, sound, sprites, stages, talks, text, title, viewer,
+    movers, museum, opening, palace, placements, planner, rom, sound, sprites, stage, stages, talks, text, title, viewer,
 )
 import pygame
 
@@ -206,26 +206,47 @@ class HeroMovementTests(unittest.TestCase):
     OPEN = ["." * 16] * 7 + ["#" * 16]
 
     def test_jump_matches_the_measured_arc(self):
-        # Azuki's second jump in video B, height above the crate on each frame from 44.80 s.
-        measured = [4, 8, 12, 16, 20, 24, 28, 32, 35, 40, 44, 47, 52, 55, 58, 60, 62, 64, 65,
-                    67, 67, 68, 68, 68, 68, 67, 66]
+        # Video B, each frame from 44.63 s; the camera stands still.
+        measured = [3, 7, 10, 14, 18, 21, 25, 29, 32, 36, 40]
         states = self.run_hero(self.OPEN, [{"B"}] * 60)
         for (_, y, _), height in zip(states, measured):
             self.assertAlmostEqual(112 - y, height, delta=1.5)
         self.assertEqual(states[-1][1], 112)  # landed, and holding the button does not re-jump
-        self.assertIn(hero.RAITA.land, [frame for *_, frame in states])
+        self.assertAlmostEqual(112 - min(y for _, y, _ in states), 64, delta=0.5)  # four blocks
+        self.assertIn(states[55][2], (1, 2, 3))  # stands at once
+
+    def test_only_a_long_fall_makes_a_hero_stagger(self):
+        rows = ["." * 16] * 14 + ["#" * 16]
+        states = self.run_hero(rows, [{"right"}] * 60, y=48)
+        self.assertIn(hero.RAITA.crouch, [frame for *_, frame in states])
+        self.assertGreater(states[-1][0], 60)
+
+    def test_a_jump_keeps_its_way(self):
+        states = self.run_hero(self.OPEN, [{"right"}] * 20 + [{"right", "B"}] + [set()] * 20)
+        self.assertEqual(states[-1][0] - states[20][0], 40)
+        states = self.run_hero(self.OPEN, [{"right"}] * 20 + [{"right", "B"}] + [{"left"}] * 12)
+        self.assertGreater(states[-1][0], states[20][0] - 2)  # turning takes time
+
+    def test_feet_a_little_too_low_still_get_onto_a_ledge(self):
+        world = flat_world(["." * 8] * 4 + ["...." + "#" * 4] * 3 + ["#" * 8], self.LEGEND)
+        for y, on in ((70, True), (84, False)):
+            who = hero.Hero(hero.RAITA, 54, y)
+            who.speed_x = 2.0
+            for _ in range(4):
+                who.update(frozenset({"right"}), world)
+            self.assertEqual((who.grounded, who.y == 64), (on, on))
 
     def test_run_speed_and_poses(self):
         states = self.run_hero(self.OPEN, [{"right"}] * 36)
-        self.assertEqual(states[5][0] - 24, 6)  # slow first step
+        self.assertEqual(states[5][0] - 24, 6.5625)  # it takes a moment to get going
         self.assertEqual(states[35][0] - states[5][0], 60)
         poses = [frame for *_, frame in states]
-        self.assertEqual(poses, [14] * 6 + [11] * 6 + [12] * 6 + [13] * 6 + [12] * 6 + [11] * 6)
+        self.assertEqual(poses, [2] * 2 + [14] * 6 + [11] * 8 + [12] * 6 + [13] * 8 + [12] * 6)
 
     def test_walls_stop_and_platforms_are_one_way(self):
         rows = ["....#", "....#", "....#", "....#", ".---#", "....#", "....#", "#####"]
         states = self.run_hero(rows, [{"right"}] * 60)
-        self.assertEqual(states[-1][0], 64 - hero.HALF_WIDTH)
+        self.assertEqual(int(states[-1][0]), 64 - hero.HALF_WIDTH)
         states = self.run_hero(rows, [{"B"}] * 60)
         self.assertEqual(states[-1][1], 64)  # rose through the platform and landed on it
 
@@ -233,7 +254,7 @@ class HeroMovementTests(unittest.TestCase):
         quiet: set = set()
         tap = [{"Y"}, quiet, {"Y"}] + [quiet] * 30
         poses = [f for *_, f in self.run_hero(self.OPEN, tap, hero.AZUKI)]
-        self.assertEqual(poses[:23], ([25] * 3 + [26] * 8) * 2 + [0])  # the second slash comes only after one that landed
+        self.assertEqual(poses[:17], [24] * 2 + [25] * 2 + [26] + [24] * 2 + [25] * 2 + [26] * 7 + [2])  # the second cuts the first short
         poses = [f for *_, f in self.run_hero(self.OPEN, [{"Y"}] * 40 + [quiet] * 3)]
         self.assertIn(44, poses)
         self.assertEqual(poses[-1], 38)
@@ -241,13 +262,13 @@ class HeroMovementTests(unittest.TestCase):
     def test_azuki_charge_and_release(self):
         held = [{"Y"}] * 40
         poses = [f for *_, f in self.run_hero(self.OPEN, held + [set()] * 45, hero.AZUKI)]
-        self.assertEqual(poses[11:25], [29] * 6 + [42] * 6 + [43] * 2)
-        self.assertEqual(set(poses[25:40]), {36, 44})
-        self.assertEqual(poses[40:81], [28] * 6 + [37] * 4 + [29] * 30 + [0])
+        self.assertEqual(poses[11:27], [29] * 6 + [42] * 3 + [43] * 2 + [42] * 3 + [43] * 2)
+        self.assertEqual(set(poses[27:40]), {36, 44})
+        self.assertEqual(poses[40:81], [28] * 6 + [37] * 4 + [29] * 30 + [2])
 
     def test_punching_while_running_slides(self):
         states = self.run_hero(self.OPEN, [{"right"}] * 20 + [{"right", "Y"}] * 10)
-        self.assertEqual(states[29][0] - states[19][0], 10)
+        self.assertTrue(12 < states[29][0] - states[19][0] < 15)  # slower and slower
         states = self.run_hero(self.OPEN, [{"Y"}] * 10)
         self.assertEqual(states[-1][0], 24)
 
@@ -257,8 +278,8 @@ class HeroMovementTests(unittest.TestCase):
         self.assertEqual(states[4], (24, 64, hero.RAITA.crouch))
         self.assertEqual([y for _, y, _ in states[5:12]], [64] * 7)  # hangs first
         self.assertEqual(states[-1][1], 112)
-        states = self.run_hero(self.OPEN, [{"down"}] * 5 + [{"down", "B"}] * 30)
-        self.assertEqual(states[-1][1], 112)  # solid ground stays solid
+        states = self.run_hero(self.OPEN, [{"down"}] * 5 + [{"down", "B"}] * 20)
+        self.assertLess(states[-1][1], 80)  # nothing to drop through: an ordinary jump
 
     def test_being_hurt_matches_the_measured_knockback(self):
         world = flat_world(["." * 16] * 7 + ["#" * 16], self.LEGEND)
@@ -272,10 +293,11 @@ class HeroMovementTests(unittest.TestCase):
             who.update(frozenset(), world)
             states.append((who.x, who.y, who.frame))
         self.assertEqual(who.health, hero.HEALTH - hero.CELL)
-        self.assertAlmostEqual(112 - min(y for _, y, _ in states), 15, delta=3)
-        self.assertAlmostEqual(states[-1][0] - 60, 40, delta=8)
+        self.assertAlmostEqual(112 - min(y for _, y, _ in states), 23, delta=1)
+        self.assertAlmostEqual(states[-1][0] - 60, 65, delta=2)
         self.assertIn(hero.RAITA.lying, [f for *_, f in states])
-        self.assertEqual(states[-1][1:], (112, hero.RAITA.stand))
+        self.assertEqual(states[-1][1], 112)
+        self.assertIn(states[-1][2], [frame for frame, _ in hero.RAITA.stand])
 
 
 class RobotTests(unittest.TestCase):
@@ -312,7 +334,7 @@ class RobotTests(unittest.TestCase):
         self.assertIn("walk", states)
 
     def test_two_slashes_launch_it_as_measured(self):
-        self.robot.hit(hero.AZUKI.hits[25].damage, 1)
+        self.robot.hit(hero.AZUKI.hits[26].damage, 1)
         self.assertEqual(self.run_robot(enemies.HURT_FRAMES, 100)[-1][2], "guard")
         self.robot.hit(hero.AZUKI.hits[27].damage, 1)
         states = self.run_robot(100, 100)
@@ -825,7 +847,7 @@ class TalkTests(unittest.TestCase):
             for heroes in (1, 2, 3):
                 script = talks.Script(self.data, start, heroes)
                 self.assertTrue(script.finished, (hex(start), heroes))
-            self.assertTrue(script.said, hex(start))
+            self.assertTrue(script.said or start == 0xBDA6, hex(start))  # nobody speaks in that one
             for say in script.said:
                 self.assertIsNotNone(say.face)
                 self.assertLessEqual(len(say.lines), talks.LINES)
@@ -848,8 +870,19 @@ class TalkTests(unittest.TestCase):
                 writer.write(picture, letter, 0, 0)
                 self.assertTrue(any(picture.get_at((x, y))[0] for x in range(8) for y in range(8)), (letter, line))
 
+    def scene(self, name="boss", heroes=3):
+        play = demo.DemoScene(rom.load())
+        play.start(two_players=heroes == 3)
+        if heroes == 2:
+            play._change_hero()
+        play.enter(next(i for i, area in enumerate(areas.AREAS) if area.name == name))
+        return play
+
     def test_the_language_can_be_changed(self):
-        say = talks.Talk(self.data, talks.BEFORE["boss"]).say
+        play = self.scene()
+        while not play.talks[0].showing:
+            play.update(frozenset())
+        say = play.talks[0].say
         try:
             self.assertIsInstance(say.shown_lines()[0], str)
             talks.language.english = False
@@ -857,14 +890,68 @@ class TalkTests(unittest.TestCase):
         finally:
             talks.language.english = True
 
-    def test_a_talk_hurries_and_can_be_left_out(self):
-        talk = talks.Talk(self.data, talks.BEFORE["boss"])
+    def test_a_scene_hurries_and_can_be_left_out(self):
+        talk = self.scene().talks[0]
+        while not talk.showing:
+            talk.update(frozenset())
+        first = talk.say
         talk.update(frozenset({"Y"}))
-        self.assertGreaterEqual(talk.shown, sum(map(len, talk.say.shown_lines())))
+        self.assertGreaterEqual(talk.shown, sum(map(len, first.shown_lines())))
         talk.update(frozenset({"Y"}))
-        self.assertEqual(talk.number, 1)
+        frames = 0
+        while talk.say is first:
+            talk.update(frozenset())
+            frames += 1
+        self.assertLess(frames, 40)
         talk.update(frozenset({"start"}))
         self.assertTrue(talk.done)
+        self.assertTrue(all(who.grounded for who in talk.actors.values() if who.slot in (stage.RAITA, stage.AZUKI)))
+
+    def check_scenes(self, heroes):
+        """Every scene says all it has to say, knows all its orders and ends, whoever is there."""
+        screen = hd.HdScreen(app.SCREEN)
+        for name in dict.fromkeys(area.name for area in areas.AREAS):
+            play = self.scene(name, heroes)
+            scenes = play.talks + ([play._scene_here(talks.AFTER[name])] if name in talks.AFTER else [])
+            for scene in scenes:
+                heard, frames = [], 0
+                while not scene.done:
+                    scene.update(())
+                    if scene.showing and scene.say not in heard[-1:]:
+                        heard.append(scene.say)
+                    if frames % 90 == 0:
+                        play.talks = [scene]
+                        play.arrived = 100
+                        play.draw(screen)
+                    frames += 1
+                    self.assertLess(frames, 60 * 60, hex(scene.start))
+                self.assertFalse(scene.unknown, hex(scene.start))
+                expected = [say.at for say in talks.Script(self.data, scene.start, heroes).said if any(say.lines)]
+                self.assertEqual([say.at for say in heard], expected, hex(scene.start))
+
+    def test_scenes_with_raita(self):
+        self.check_scenes(1)
+
+    def test_scenes_with_azuki(self):
+        self.check_scenes(2)
+
+    def test_scenes_with_both(self):
+        self.check_scenes(3)
+
+    def test_after_a_level_comes_the_sign_then_the_talk_then_the_next_level(self):
+        play = self.scene()
+        play.talks = []
+        order = []
+        for enemy in play.enemies:
+            enemy.state = "gone"
+        for _ in range(60 * 60):
+            play.update(frozenset())
+            now = "talk" if play.talks else "sign" if demo.SIGN[0] < play.cleared < demo.SIGN[1] else ""
+            if now and now not in order[-1:]:
+                order.append(now)
+            if play.area.name != "boss":
+                break
+        self.assertEqual((order[:2], play.area.level), (["sign", "talk"], 2))
 
     def test_nobody_moves_during_a_talk_and_the_demo_has_none(self):
         scene = demo.DemoScene(rom.load())
@@ -911,7 +998,7 @@ class SpecialMoveTests(unittest.TestCase):
         self.assertGreater(192 - who.y, 35)
         self.assertGreater(who.x, x + 12)
         self.press(who, ("", 60))
-        self.assertEqual((who.frame, who.grounded), (0, True))
+        self.assertEqual((who.frame in (1, 2, 3), who.grounded), (True, True))
         who = self.fighter(hero.RAITA)
         self.press(who, ("right", 5), ("right down", 2), ("down", 3), ("right down", 3), ("right", 2), ("right Y", 1))
         self.assertEqual((who.frame, who.grounded), (42, False))
@@ -931,7 +1018,7 @@ class SpecialMoveTests(unittest.TestCase):
         self.assertEqual((who.x, who.facing, who.frame), (x - 27, -1, 38))
         self.assertLess(who.y - y, 16)
         self.press(who, ("", 60))
-        self.assertEqual((who.frame, who.grounded), (0, True))
+        self.assertEqual((who.frame in (1, 2, 3), who.grounded), (True, True))
 
     def test_the_row_of_blows_goes_on_only_when_they_land(self):
         for lands, expected in ((True, [60, 60, 88, 365, 60]), (False, [60] * 5)):
@@ -956,11 +1043,11 @@ class SpecialMoveTests(unittest.TestCase):
             heights.append(192 - top)
         self.assertEqual(heights, sorted(heights))
         self.assertLess(heights[0], 30)
-        self.assertGreater(heights[2], 65)
-        self.assertEqual(heights[2], heights[3])
+        self.assertGreater(heights[3], 64)
+        self.assertGreater(heights[3], heights[2])
 
     def test_blows_while_crouching(self):
-        for moves, frame, damage in ((hero.RAITA, 34, 90), (hero.AZUKI, 31, 70)):
+        for moves, frame, damage in ((hero.RAITA, 31, 90), (hero.AZUKI, 31, 70)):
             who = self.fighter(moves)
             self.press(who, ("down", 10), ("down Y", 1))
             seen = []
@@ -1046,9 +1133,9 @@ class ContactTests(unittest.TestCase):
     @unittest.skipUnless(HAS_ROM, "needs the ROM")
     def test_the_heroes_blows_are_those_in_the_rom(self):
         data = rom.load().data
-        places = ((hero.RAITA, {25: (0x1816F, 0x18179), 28: (0x18183,), 30: (0x1818D,), 34: (0x18197,), 35: (0x181A1, 0x181AB),
+        places = ((hero.RAITA, {26: (0x1816F, 0x18179), 28: (0x18183,), 30: (0x1818D,), 31: (0x18197,), 35: (0x181A1, 0x181AB),
                                 42: (0x181B5, 0x181BF, 0x181C9), 39: (0x1824B,)}),
-                  (hero.AZUKI, {25: (0x181D3, 0x181DD), 27: (0x181E7, 0x181F1), 31: (0x181FB,), 35: (0x18205, 0x1820F),
+                  (hero.AZUKI, {26: (0x181D3, 0x181DD), 27: (0x181E7, 0x181F1), 31: (0x181FB,), 35: (0x18205, 0x1820F),
                                 38: (0x18219, 0x18223, 0x1822D)}))
         for moves, frames in places:
             for frame, offsets in frames.items():
@@ -1282,22 +1369,39 @@ class SoundTests(unittest.TestCase):
         self.assertEqual(len(sound.play_sample((flat, None), 1.0, 9999)), int(63 * sound.RATE / sound.SAMPLE_RATE))
         self.assertEqual(len(sound.play_sample((flat, 0), 1.0, 9999)), 9999)  # loops
 
-    def test_chords_ties_and_slides(self):
-        track = bytes((
+    @unittest.skipUnless(HAS_ROM, "needs the ROM")
+    def test_tracks_loops_and_repeats(self):
+        row = bytes((
             0xFC, 21, 60, 0, 12, 127, 64, 48, 12, 127,  # two notes at once
-            62, 24, 25, 127, 0xFD, 64, 62 | 0x80, 0xFE,  # one note held into the next, bent up by half an octave
+            0xF9, 62, 24, 25, 127, 0xFD, 64, 62 | 0x80, 0xF8, 2, 0xF9, 0, 10, 0xF8, 0, 0xFE,
         ))
-        body = bytes((120, 3, 0)) + track + b"\0"
-        song = sound.Song.__new__(sound.Song)
-        notes, _, end = song._track(body, 3, len(body))
-        self.assertEqual([(note[0], note[1], note[2]) for note in notes], [(0, 12, 60), (0, 12, 64), (48, 49, 62)])
-        self.assertEqual(notes[2][6], ((0, 0.0), (24, 6.0)))
-        self.assertEqual(end, 96)
+        track, heard, tick = sound.Track(row, 0), [], 0
+        while track.repeats is None:
+            heard += [(tick, note, gate, bend) for note, gate, _, bend, *_ in track.notes(tick)]
+            tick += 1
+        self.assertEqual(heard, [
+            (0, 60, 12, 0), (0, 64, 12, 0), (48, 62, 25, 0), (72, 62, 25, 64), (96, 62, 25, 64), (120, 62, 25, 64)])
+        self.assertEqual((track.repeats, track.period), (144, 10))
+
+    @unittest.skipUnless(HAS_ROM, "needs the ROM")
+    def test_instruments_drums_and_effects_come_from_the_rom(self):
+        bank = sound.Bank(rom.load().data)
+        self.assertAlmostEqual(bank.speed(bank.instrument(18, 72), 72, 0), 1)
+        self.assertAlmostEqual(bank.speed(bank.instrument(18, 72), 72, 0x80), 0.5)
+        self.assertEqual([bank.instrument(sound.DRUMS, note).slot for note in (36, 38, 42, 50, 69)], [2, 3, 6, 5, 11])
+        for number in sound.EFFECTS.values():
+            self.assertGreater(len(sound.render_effect(bank, number)), 4000)
+
+    def test_envelope_rises_falls_and_holds(self):
+        level = sound.envelope(0x8F, 0xE0, 32000)
+        self.assertGreater(level[1], 0.99)
+        self.assertGreater(level[-1], 0.85)
+        self.assertLess(sound.envelope(0xFF, 0x2C, 32000)[-1], 0.3)
 
     def test_echo(self):
         gap = sound.ECHO_DELAY
         out = sound._echo([1000.0] + [0.0] * (gap * 3), gap * 3 + 1)
-        self.assertEqual([round(out[i * gap]) for i in range(3)], [1000, 280, 56])
+        self.assertEqual([round(out[i * gap]) for i in range(3)], [1000, 390, 98])
         self.assertEqual(sum(1 for value in out if value), 4)
 
     @unittest.skipUnless(HAS_ROM, "needs the ROM")
@@ -1310,16 +1414,8 @@ class SoundTests(unittest.TestCase):
         self.assertEqual(sound.decode_brr(bytes((0x13, 0x12)) + bytes(7), 0, 0)[1] % 16, 0)
 
     def test_tempo_is_rounded_to_the_timer(self):
-        self.assertAlmostEqual(sound.tick_seconds(140), 71 / 8000 * sound.QUICKER)
-        self.assertAlmostEqual(sound.tick_seconds(176), 56 / 8000 * sound.QUICKER)
-
-    def test_held_note_ends_and_unheld_rings(self):
-        sample = [1000] * 64, 0
-        ringing = sound.play_sample(sample, 1.0, 8000)
-        ended = sound.play_sample(sample, 1.0, 8000, 1.0, held=1000)
-        self.assertGreater(ringing[7000], 900)
-        self.assertGreater(ended[900], 900)
-        self.assertLess(ended[7000], 1)
+        self.assertAlmostEqual(sound.tick_seconds(140), 71 / 8000)
+        self.assertAlmostEqual(sound.tick_seconds(176), 56 / 8000)
 
     def test_songs_and_samples_fit_together(self):
         data = rom.load().data
@@ -1327,13 +1423,12 @@ class SoundTests(unittest.TestCase):
         self.assertEqual(len(sound.song_places(data)), 22)
         for number in range(22):
             song = sound.Song(data, number)
-            for start, length, note, volume, instrument, _, bends, _ in song.notes:
-                slot = sound.KIT[note][0] if instrument == sound.DRUMS else instrument
-                self.assertTrue(length >= 0 and bends[0][0] == 0)
-                self.assertIn(slot, samples)
-                self.assertTrue(0 <= start < song.end and 0 <= volume <= 1)
-        for slot, *_ in sound.EFFECTS.values():
-            self.assertIn(slot, samples)
+            for voice in song.voices:
+                self.assertIn(voice.instrument.slot, samples)
+                self.assertTrue(0 <= voice.start < song.end)
+                self.assertTrue(voice.ended is None or voice.start <= voice.ended)
+            for tick in range(0, song.end, 97):  # the chip has eight voices
+                self.assertLessEqual(sum(v.start <= tick < (v.ended or song.end) for v in song.voices), sound.VOICES)
         pcm, loop = sound.render(data, 7)
         self.assertTrue(any(pcm) and 0 < loop < len(pcm) and len(pcm) % 4 == loop % 4 == 0)
 
@@ -1650,21 +1745,32 @@ class OnePlayerTests(unittest.TestCase):
         return play
 
     def test_the_street_burns_before_level_1(self):
-        for two in (True, False):
-            play = self.game(two)
-            screen, seen, frames = hd.HdScreen(app.SCREEN), set(), 0
-            while play.game.talks:
-                scene = play.game.talks[0]
-                seen.add(scene.text)
-                play.update(frozenset())
-                if frames % 50 == 0:
-                    play.draw(screen)
-                frames += 1
-                self.assertLess(frames, 60 * 45)
-            self.assertEqual(len(seen - {0}), 11 if two else 10)
-            self.assertTrue(scene.changed)
+        scene = self.game().game.talks[0]
+        self.assertEqual((scene.start, scene.place), (stage.FIRST, stage.STREET))
+        fires = 0
+        while not scene.done:
+            scene.update(())
+            fires = max(fires, sum(who.slot not in stage.CAST and who.animation == 0xF2A7 for who in scene.actors.values()))
+        self.assertEqual(fires, 3)
 
-    def test_the_prologue_can_be_skipped(self):
+    def test_heroes_are_seen_and_flicker_only_while_safe(self):
+        from shubibinman import demo
+        scene = demo.DemoScene(rom.load())
+        scene.start(True)
+        scene.talks = []
+        scene.enter(1)
+        scene.talks = []
+        drawn, draw = [], scene.painter.draw
+        scene.painter.draw = lambda screen, who, *rest: (drawn.append(who), draw(screen, who, *rest))
+        screen = pygame.Surface((400, 224))
+        for safe, seen in ((0, True), (60, True), (59, False), (1, False)):
+            drawn.clear()
+            for hero in scene.heroes:
+                hero.safe = safe
+            scene.draw(screen)
+            self.assertEqual([any(who is hero for who in drawn) for hero in scene.heroes], [seen] * 2, safe)
+
+    def test_the_first_scene_can_be_skipped(self):
         play = self.game()
         play.update(frozenset())
         play.update(frozenset({"start"}))
@@ -1695,6 +1801,71 @@ class OnePlayerTests(unittest.TestCase):
         self.assertEqual((scene.playing, new.health, new.x, scene.scores), ([new], 9, old.x, [0, 1230]))
         self.assertEqual(scene.who, 2)
 
+    def test_batteries_restore_life_and_score_only_when_it_is_full(self):
+        kinds = {kind.name: kind for kind in items.KINDS}
+        for name, lost, left, points in (
+            ("AKADEN", 3, 2, 0), ("AKADEN", 1, 0, 0), ("AKADEN", 0, 0, 500), ("KURODEN", 3, 0, 0), ("KURODEN", 0, 0, 2000),
+        ):
+            play = self.game()
+            scene = play.game
+            scene.talks, scene.enemies = [], []
+            for _ in range(60):
+                play.update(frozenset())
+            hero = scene.heroes[0]
+            hero.health = hero.most - lost * 8
+            scene.items.append(items.Item(kinds[name], hero.x, hero.y - 10))
+            for _ in range(40):
+                play.update(frozenset())
+            self.assertEqual((hero.health, scene.scores[0]), (hero.most - left * 8, points), (name, lost))
+
+    def test_points_make_the_life_bar_longer_and_fill_it(self):
+        play = self.game()
+        scene = play.game
+        scene.talks, scene.enemies = [], []
+        for cells, points in enumerate((50000, 150000, 250000, 350000, 450000), 5):
+            scene.heroes[0].health = 8
+            scene.scores[0] = points
+            play.update(frozenset())
+            self.assertEqual((scene.heroes[0].most, scene.heroes[0].health), (cells * 8, cells * 8))
+
+    def test_a_second_player_joins_for_a_credit(self):
+        play = self.game()
+        scene = play.game
+        scene.talks = []
+        for _ in range(60):
+            play.update(frozenset())
+        play.second = frozenset({"start"})
+        play.update(frozenset())
+        play.second = frozenset()
+        self.assertEqual((scene.credits, scene.two_players, len(scene.playing), scene.paused), (2, True, 2, False))
+        x = scene.heroes[1].x
+        play.second = frozenset({"right"})
+        for _ in range(40):
+            play.update(frozenset())
+        self.assertGreater(scene.heroes[1].x, x + 30)
+
+    def test_with_two_players_one_goes_on_alone_and_the_other_can_return(self):
+        play = self.game(two=True)
+        scene = play.game
+        scene.talks, scene.enemies = [], []
+        for _ in range(60):
+            play.update(frozenset())
+        scene.heroes[0].health = 0
+        for _ in range(60 * 12):
+            play.update(frozenset())
+        self.assertEqual((scene.out, scene.leader, scene.over), ([demo.ABSENT, 0], 1, 0))
+        scene.enter(1)
+        scene.talks = []
+        self.assertEqual((scene.out[0], scene.who), (demo.ABSENT, 2))
+        for _ in range(40):
+            play.update(frozenset())
+        play.update(frozenset({"start"}))
+        self.assertEqual((scene.out, scene.credits, scene.paused), ([0, 0], 1, False))
+        x = scene.heroes[0].x  # the first player still has the first hero
+        for _ in range(40):
+            play.update(frozenset({"right"}))
+        self.assertGreater(scene.heroes[0].x, x + 30)
+
     def test_a_lone_hero_reaches_the_end_of_the_ending(self):
         from shubibinman import ending
 
@@ -1706,7 +1877,7 @@ class OnePlayerTests(unittest.TestCase):
                     scene.draw(screen)
                 if scene.done:
                     break
-            self.assertTrue(scene.done and scene.talk.done)
+            self.assertTrue(scene.done and scene.harbour.done)
 
 
 class EndingTests(unittest.TestCase):
@@ -1752,7 +1923,7 @@ class EndingTests(unittest.TestCase):
         scene = ending.EndingScene(rom.load())
         while scene.time < ending.HARBOUR_END:
             scene.update(frozenset())
-        self.assertTrue(scene.talk.done)
+        self.assertTrue(scene.harbour.done)
 
     def test_winning_leads_to_the_ending_and_then_the_title(self):
         scene = game.GameScene(rom.load(), level=6)
@@ -1760,6 +1931,9 @@ class EndingTests(unittest.TestCase):
         scene.update(frozenset())
         self.assertEqual(scene.ending.scores, (100, 200))
         scene.update(frozenset())
+        scene.update(frozenset({"start"}))  # to the staff roll
+        for _ in range(60 * 5):
+            scene.update(frozenset())
         scene.update(frozenset({"start"}))  # to the ranking
         self.assertIsNotNone(scene.ending)
         scene.update(frozenset())

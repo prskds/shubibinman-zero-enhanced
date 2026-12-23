@@ -108,7 +108,30 @@ Video B timeline, sampled every 10 seconds: 0:15-0:35 opening scene; 0:45-0:55 s
 2:35 "START" and the steel building; 3:23 the open framework; 3:55 the boss's dialogue; 4:07-4:19 the boss fight;
 4:19 "STAGE CLEAR". So all of these belong to level 1.
 
-## Hero movement (video B, frame by frame)
+## Hero movement
+From the ROM's code (`0x1E6B`-`0x3500`), checked against video B:
+
+| What | Value | Source |
+|---|---|---|
+| Run | speeds up by 80/256 px per frame to 2; the same in the air | `0x21AA`-`0x221B`, `0x316E` |
+| Friction when striking, crouching or charging | 32/256 px per frame | `0x34BF` |
+| Jump | up at 4 while held, 12 frames at most; gravity 80/256 is taken off before moving, so it rises 3.69 px per frame; peak 64 px | `0x210B6` |
+| Top falling speed | 10 px per frame | `0x210B6` |
+| Hard landing | only at 8 or faster: 5 frames | `0x20D4` |
+| Walls and ceilings | walls are tested at the middle of the body only, ceilings only while rising; feet a little inside a floor snap up | `0x20E77`-`0x20FAC` |
+| Drop through a platform | poses of 7 and 5 frames, then 17 px down | `0x3298` |
+| Blows | what each strikes, where, damage and how long both stop | `0x2341`-`0x2602`, `0x1816F`-`0x18254` |
+| Charging | attack held 10 frames, full after 23 more | `0x2776`-`0x27FF` |
+| Charge shot | strikes up to 4 times, waiting between, and goes on through | `0x28E4`-`0x2A45`, `0x18237` |
+| Dash, rising blow | | `0x343F`, `0x3369` |
+| Hurt | thrown back at 2, up at 4; bounces at 2 with half the speed, slides, lies 4 frames, safe for 60 | `0x2DB4`-`0x306B` |
+| Safe | seen every other frame | `0x1F0A` |
+| Poses | | `0x18269`-`0x1841B` |
+| Body | (-8, -27), 16x27; low (-9, -15), 18x15 | `0x1815F`, `0x18167` |
+
+The table below is what the video showed. Its jump (4 px per frame, peak 67-69), top fall (8), landing and throw-back were misread;
+measured again at 44.63 s with a camera that stands still, the jump rises 3.69 px per frame, as in the ROM.
+
 Method: each video frame was matched against the ROM's own map (for the camera) and hero frames (for pose
 and position). Positions are good to about 1 px. Source: 44.0-46.2 s, 46.6-48.1 s, 64.9-65.4 s.
 
@@ -181,9 +204,10 @@ three balls, average error 23 of 255 at the video's muted range, next best 38) a
 - Falls in at about x 230 at 7.5-8 px per frame, squashes about 35 px and recovers in about 24 frames.
 - Walks at about 1.75 px per frame and stops about 70 px from the hero.
 - Raises a fist holding a green ball, then throws it out on a chain in about 8 frames; a green burst follows.
-- Turns dark red when hit. The exact palette was not found; the port tints the normal one.
+- Turns red when hit and fades back in five steps of two frames: colours 1-6 from the sets listed at `0x2ADA7` (`0x24E89`-`0x24EC8`).
 - When beaten it stands for about 0.8 s, then falls apart ball by ball, the head and eyes last.
-- Life bar: 83 px inside, fills over about 75 frames as it arrives. Its health is in the ROM, how it fights is by eye.
+- Life bar: 80 px, filling one a frame. Bars are described by records from `0x1D43F` to `0x1ED01`, with their length in tiles and the health each px stands for
+  (`0x42A4`). Its health is in the ROM, how it fights is by eye.
 
 ## Level 2 (video B, 347-670 s)
 Order: museum hall (map 53), storage (54), great hall with a fighter (128), aquarium (55), tunnels (56), last boss (129).
@@ -286,8 +310,14 @@ Times of single things are in the class descriptions of `cave.py`, `palace.py` a
 ## Ending
 2478-2646 s: the harbour (map 124 before map 147, glow measured at 2490 s), then the staff roll in the first street (map 122 before 127).
 Staff roll song 16 (0.51-0.67, next 0.28-0.43, five places); the harbour's 15 is a guess from its title. The names are read from the
-video, where they are in hiragana, and written in our letters. The score table after it is missing. What the characters do
-between the moments looked at is ours.
+video, where they are in hiragana, and written in our letters. What the characters do follows the scripts (see Talks); the staff's cards are at
+`0xB39E1`-`0xB7000`.
+
+## Camera
+Across, it goes an eighth of the way to the hero (or the middle of two), at most 8 px a frame. Up and down it does not follow anybody
+(`0x4EB1`-`0x5036`): each area has a list of heights, by where the view's left edge is; it goes a 16th of the way, at most 2 px a frame, and
+shows from 160 px above that height, between 0 and 255. The lists are named in the areas' records (14 bytes each, at `0x2929D`, `0x29483`,
+`0x297B5`, `0x299BD`, `0x29B69`, `0x29E83`). The port uses them, except on the stairs (map 95), which it stacks up differently.
 
 ## Wide view
 The original's enemies notice a hero 72-210 px away, enough for its narrow screen. In ours those near the edge stood idle, so our
@@ -410,7 +440,7 @@ octopus 10000 (`0x76A0`), twins 12000 (`0x81FB`), clown 15000 (`0x10AB8`), Meke 
 
 **Who plays.** A game starts with both heroes, Raita alone or Azuki alone (`0x52B4`, `0x52CD`, `0x52E6`), and nobody else follows a
 lone hero. What chooses between the last two was not found; the port starts with Raita. A second player can join for a credit
-(`0x10182`); the port has not got that. The computer's partner is only there while the game plays itself.
+(`0x10092`-`0x10210`), and so in the port. The computer's partner is only there while the game plays itself.
 
 **Credits.** 3 for one player, 2 for two (`0x52B2`-`0x52E9`).
 
@@ -454,9 +484,11 @@ against block 11, which has other pictures at the same tiles.
 - Songs in the scripts count from 1 (routine `0xB81D5`); the port counts from 0. By this the first boss has song 12, not 5, which is only for his talk.
 - **Before level 1** (map 122 before 127, as in the staff roll): seen in the longplay at 78.5-110 s. Galko and two robots arrive, the
   heroes appear in school uniform, change, and the robots are sent at them. Ours: the red of the fires, how the heroes arrive,
-  and the arrangement in `prologue.py`.
+  and the part of the sky.
 - A script is a row of commands, each a word and its arguments: show a portrait, type a text, wait, jump, call, compare, and orders to the
-  characters to walk or pose. The port follows the talk and leaves the walking out.
+  characters to walk or pose. The port follows them all (`stage.py`): the orders
+  written in the game's own machine code were read at `0x178AE`-`0x17C1D`, where everybody begins at `0x26B7A`-`0x27180`.
+- The scene before level 4 plays at the bottom left of the lava cave, where its floor and its hole fit; the level itself begins at the top.
 - Text is Shift-JIS, two lines of up to 13 characters. The lettering is at `0xCAEF0`: pairs of a character (without its top bit) and the
   distance to its picture, 64 bytes of 16x16 in 2 bits, 207 of them.
 - A portrait is described by five bytes: where its tiles are in bank 0xC (4x4, 4 bits), the bank, where its colours are in bank 1.
@@ -473,7 +505,9 @@ Tiles `00`-`3F` follow ASCII from the space, with a few replaced by symbols. Por
 | What | Value |
 |---|---|
 | "LIFE" and "MAX" | rise from the red and the black battery (113.8 s, 129.6 s, 915.3 s) |
-| Picking up | the item's name shows under the hero's life bar for at least 2 s |
+| Picking up | not while the thing still flies up (`0x13E20`-`0x13EB3`); its box is 8 or 16 wide and high (`0x1D151`); its name shows for 100 frames; the word rises 1 px for 20 frames and stands for 20 (`0x13EDA`) |
+| Going away | after 300 frames, blinking every other one for the last 90 |
+| GAME OVER | song 10, then 500 frames (`0x5BC8`-`0x5C15`) |
 | No life left | the hero lies there, explodes, and CONTINUE counts down from 10 about once a second (912.9 s) |
 | Continuing | takes a credit, adds 1 to the score, refills the bar in about 0.6 s (914.5 s) |
 
@@ -482,9 +516,15 @@ The things themselves are in the next section.
 Our own rules: the computer's hero, in the game that plays itself, returns free at count 5, and a game over starts the level again.
 
 ## Sound data
-Worked out from the data alone. The sound program (uploaded below address `0x1600`, file `0xD0000`-`0xD1498`) was not
-disassembled and the port never reads it. While looking for sample tables, one search did run over those bytes
-mechanically, checking for a table's shape; it found nothing there, and nothing about the program was learned or used.
+First worked out from the data alone, then (2026-12-22) by reading the sound program (file `0xD0000`-`0xD1498`), which settled what was
+left. Where the two differ, the program is right. From it:
+- **Time**: tempo and song timer count to 10000; sound effects have a timer of their own (133/8000 s). 6 tracks for a song and 2 for effects.
+- **Tables** (addresses in the sound memory): instruments `0x0E52`, drums `0x0E47`, pitches `0x0C4B`, places left to right `0x0C2C`, vibrato
+  `0x0CF5` and `0x0CFD`, effects from `0x1100`.
+- **Effects** by number and where the game starts them: swing 0, hit 1 (`0x2414`), pickup 3 (`0x13EB8`), alarm 4 (`0x2F09`), longer life 6 (`0x3756`),
+  small 7 (`0x9C58`), blast 8, heavy blow 10 (`0x2529`), cries 28 and 31 (`0x2836`), hurt 29 and 32 (`0x2F21`).
+
+The rest of this section is how it was found before that, kept for its measurements.
 
 - **Samples**: standard BRR. Banks `0xF0000` (slots 0-23), `0xF8000` (24-45) and `0xA8000` (46-63) start with 16-bit
   offsets; each sample is `[length][loop offset][blocks]`, loop = length meaning none. Slots a bank does not own repeat
@@ -535,6 +575,4 @@ mechanically, checking for a table's shape; it found nothing there, and nothing 
 - Raita frame index 41 has a piece using tile 5 of a 5-tile row, so the frame doesn't supply it.
   We draw nothing there; check what the console shows.
 - Colour 6 (yellow) also darkens and brightens over time in the video.
-- Sound: what drum notes 46 and 69 play, why song 13 fits worst, and the
-  samples of the explosion, charge shot and pickup. `py run.py sounds` plays every slot.
-- Small timings of ours are marked PLACEHOLDER in the code: how the second hero catches up, fades, how long GAME OVER stays.
+- Marked PLACEHOLDER in the code: the rhythm of the plate's gleam and how long the title waits. By eye: some colours, how the first boss fights.

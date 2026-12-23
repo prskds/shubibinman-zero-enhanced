@@ -1,7 +1,6 @@
 """The enemies, traps and bosses of level 6: the flying fortress.
 
 How they look and what they do is from the longplay in docs/findings.md, 1870-2470 s.
-Values marked PLACEHOLDER have not been measured.
 """
 from __future__ import annotations
 
@@ -314,7 +313,7 @@ class Capsule(BossBase):
     """The doctor's reactor: a glass wall first, then the core. He floats beside it on a disc of light, and steel
     moths keep coming (ROM 0x23244-0x23C80)."""
 
-    name, painter, bar_width = "", "fortress", 83
+    name, painter, bar_width = "", "fortress", 80
     full = 2000  # ROM 0x23AE4; the wall has as much: 0x239AF
     WALL, CORE = (528, 208, 16, 144), (592, 224, 48, 96)
     WALL_FRAMES, CORE_FRAMES, AWAY_FRAMES = 120, 280, 120
@@ -400,7 +399,7 @@ class IronFace(BossBase):
     """The doctor's machine, across the deck. Its head goes up and down and fires straight ahead
     (ROM 0x25280-0x2585C)."""
 
-    name, painter, bar_width = "BOSS", "fortress", 83
+    name, painter, bar_width = "BOSS", "fortress", 80
     full = 1000  # ROM 0x252A3
     X, Y = 624, 384
     half, box, pushes = 40, (-50, 80, -96, 112), False
@@ -479,7 +478,7 @@ class IronFace(BossBase):
 class Worm(BossBase):
     """What is left of the doctor: a head of bone in the ground, which sends out its young (ROM 0x25BCE-0x25E00)."""
 
-    name, painter, bar_width = "BOSS", "fortress", 83
+    name, painter, bar_width = "BOSS", "fortress", 80
     full, ANGRY = 4000, 1000  # ROM 0x25BDA
     X, Y = 1296, 304
     HEAD_X, HEAD_Y = 1264, 336

@@ -27,6 +27,8 @@ TILE_BASE = {187: 0x100}  # this metatile set numbers its tiles from here
 STACKED = (84,)  # the right half of this map belongs below its left half
 FIRST_TILES = {183: 34}  # this one takes its first 16 tiles from another block, the moving bones of the last fight
 CLEAR = (255, 0, 255)
+# Lists of 14-byte records, one for each area: its two layers first, and the address of its list of view heights last.
+AREA_RECORDS = ((0x2929D, 7), (0x29483, 8), (0x297B5, 8), (0x299BD, 5), (0x29B69, 8), (0x29E83, 13))
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,20 @@ def layer_infos(data: bytes) -> list[tuple[str, LayerInfo]]:
             tiles, map_, metatiles, palettes = struct.unpack_from("<4H", data, start + i * 10)
             result.append((name, LayerInfo(tiles, map_, metatiles, 0x20000 + palettes)))
     return result
+
+
+def view_heights(data: bytes, map_: int) -> list[tuple[int, int]]:
+    """Where along a map the view changes its height, and to what: ROM 0x3D5D and 0x4F2F."""
+    word = lambda at: struct.unpack_from("<H", data, at)[0]
+    for start, count in AREA_RECORDS:
+        for record in range(start, start + count * 14, 14):
+            if word(0x20000 + word(record) + 2) == map_:
+                at, heights = 0x10000 + word(record + 8), []
+                while not heights or heights[-1][0] < 0x7000:
+                    heights.append(struct.unpack_from("<hh", data, at))
+                    at += 4
+                return heights
+    raise ValueError(f"map {map_} has no list of heights")
 
 
 def load_layer(data: bytes, info: LayerInfo) -> Layer:

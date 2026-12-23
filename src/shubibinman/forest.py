@@ -206,7 +206,7 @@ class Twin(Fighter):
     (ROM 0x162D8-0x16740)."""
     worth = 3000
     sprites = TWINS
-    bar_width = 82
+    bar_width = 80
     full = 1400  # ROM 0x161B2 and 0x1621D
     SAFE = 60
     HURT_POSES = {"flinch": 14, "knocked": 11, "beaten": 11, "lying": 13, "gone": 13}

@@ -6,7 +6,7 @@ from array import array
 import pygame
 
 from .rom import Rom
-from .sound import EFFECTS, SAMPLE_RATE, RATE, load_samples, play_sample, song_places
+from .sound import SAMPLE_RATE, RATE, load_samples, play_sample, song_places
 from .sprites import HERO_PALETTE, HEROES, SpriteSet, frame_pixels, read_frame, set_graphics
 from .tiles import decode_palette
 
@@ -119,12 +119,11 @@ class SoundScene:
 
     def draw(self, screen: pygame.Surface) -> None:
         slot = self.slots[self.place]
-        used = ", ".join(name for name, (number, *_) in EFFECTS.items() if number == slot) or "nothing yet"
         screen.fill(BACKGROUND)
         for y, text in (
             (16, f"song {self.number} of {self.count - 1}   " + ("playing" if self.song == self.number else "")),
             (32, "left/right: choose   Enter: play or stop (the first time takes a few seconds)"),
-            (72, f"sample {slot}   speed {self.SPEEDS[self.speed]}   used for: {used}"),
+            (72, f"sample {slot}   speed {self.SPEEDS[self.speed]}"),
             (88, "up/down: choose   Z: play again   Q/W: slower / faster"),
             (204, "M: music off / on   Esc: quit"),
         ):

@@ -47,6 +47,7 @@ There is no saving.
 | Drop through a platform | down + jump | down + jump | K + N |
 | Change between Raita and Azuki (one player only) | Shift | Back | |
 | Pause, continue, skip a talk | Enter | Start | |
+| Second player joins a one-player game (takes a credit) | | Start on another gamepad | U |
 | Previous / next area | Q / W | LB / RB | |
 
 With two players, the gamepad connected last belongs to the second player.
@@ -68,18 +69,15 @@ In a talk, jump or attack hurries the text along.
 
 ## How close is it to the original?
 
-**From the ROM:** the maps, where most enemies stand, how strong they are, most of how enemies, bosses, traps and platforms behave, what
-the heroes' blows do, points, credits, and the ranking.
+**From the ROM:** the maps, where most enemies stand, how strong they are, how the heroes move, most of how enemies, bosses, traps and
+platforms behave, what blows do, the camera's heights, the story scenes, sounds, points, credits, and the ranking.
 
 **Ours, or different:**
-- The view is 400x224 instead of 256x224, so you see more of each level. The camera follows the hero up and down; the original
-  uses fixed heights.
+- The view is 400x224 instead of 256x224, so you see more of each level.
 - The English story is a new translation. The words of the theme song are left out.
-- In most story scenes the characters talk but do not walk about. The ones before level 1 and in the ending are acted out.
-- Changing hero in the middle of a one-player game, the pause, skipping areas and starting at a level. In the original, a second
-  player can join a running game; here you choose at the title.
+- Changing hero in the middle of a one-player game, the pause, skipping areas and starting at a level.
 - How the computer plays when the game shows itself.
-- Some timings, movements and colours were judged by eye from videos, and a few sounds are guesses.
+- How the first boss fights and a few colours were judged by eye from videos.
 
 [docs/findings.md](docs/findings.md) lists what is known about the ROM and what is still a guess.
 

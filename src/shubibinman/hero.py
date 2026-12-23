@@ -1,7 +1,4 @@
-"""How the heroes move. Numbers were measured from video; see docs/findings.md.
-
-Values marked PLACEHOLDER have not been measured.
-"""
+"""How the heroes move, by the rules and numbers read from the ROM (0x1E6B-0x3500); see docs/findings.md."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -13,21 +10,19 @@ SOLID, PLATFORM = 0xC0, 0x80
 DEEP = 0x02  # under the ponds and among the thorns of level 3
 BURNING = (0x01, 0x03)  # the spikes of level 5 and the lava of level 4
 
-RUN_SPEED = 2.0
-START_SPEED, START_FRAMES = 1.0, 6  # the first step is slower
-JUMP_SPEED, JUMP_RISE_FRAMES = 4.0, 11  # constant rise, then gravity takes over
-GRAVITY = 80 / 256
-MAX_FALL = 8.0
-LAND_FRAMES = 3
+RUN_SPEED = 2.0  # reached little by little, on the ground and in the air
+STEER = GRAVITY = 80 / 256  # faster by this much every frame
+SLOWING = 32 / 256  # while striking, crouching or sliding on the back
+JUMP_SPEED, JUMP_RISE_FRAMES = 4.0, 11  # so many more frames at this speed if the button is held
+MAX_FALL = 10.0
+HARD_LANDING, LAND_FRAMES = 8.0, 5  # only after a long fall does landing take time
 HALF_WIDTH = 8  # from Azuki stopping against a crate
-HEIGHT = 32  # PLACEHOLDER
-RUN_POSE_FRAMES = 6
-SLIDE_SPEED = 1.0  # attacking while running; 0.7-0.9 was measured for Raita
-DROP_FRAMES, DROP_DISTANCE = 8, 16  # hangs, then falls through the platform
+HEIGHT, MIDDLE = 27, 14  # above the feet: the head, and what bumps into walls
+DROP_DISTANCE = 17  # hangs, then falls through the platform
 HURT_FRAMES = 10  # frozen before being knocked back
-KNOCKBACK_X, KNOCKBACK_Y = 2.0, -3.0
-BOUNCE_Y = -2.0
-DOWN_FRAMES = 26  # from first touching the ground to standing up
+KNOCKBACK_X, KNOCKBACK_Y = 2.0, -4.0
+BOUNCE_Y = -2.0  # and half as fast sideways
+LYING_FRAMES = 4  # after sliding to a stop
 SAFE_FRAMES = 60  # cannot be hit again for this long after standing up: ROM 0x2E3B
 CELL = 8  # one cell of the life bar, in pixels. Every blow costs exactly one: ROM 0x2ED5
 START_CELLS = 4  # ROM 0x5271; more are earned with points, see demo.py
@@ -42,10 +37,12 @@ class Attack:
     points: tuple[tuple[int, int], ...]  # where it lands: forwards, down; tried in turn
     damage: int  # the enemies' health is counted the same way
     heavy: bool = False  # knocks down
+    stop: int = 0  # frames the one who struck stands still
 
 
-SHOT_DAMAGE = 4 * 80  # it strikes four times, 80 each: ROM 0x18237 and 0x296C
-SHOT_DELAY = 2
+SHOT_DAMAGE, SHOT_STRIKES, SHOT_STOP = 80, 4, 5  # it goes on through whatever it hits: ROM 0x18237 and 0x297C
+SHOT_DELAY = 1
+CHARGE_AFTER, CHARGED_AFTER = 10, 23  # frames of holding the button: ROM 0x320C and 0x27B1
 NOTHING: frozenset[str] = frozenset()
 DIRECTIONS = frozenset({"left", "right", "up", "down"})
 HELD = 999  # frames: until something else ends the pose
@@ -63,19 +60,20 @@ class Moves:
     """Frame numbers. Sequences are ((frame, duration), ...)."""
 
     sprites: SpriteSet
-    stand: int
-    start: int
-    run: tuple[int, ...]
-    jump: int
-    land: int
+    stand: tuple[tuple[int, int], ...]  # over and over
+    start: tuple[tuple[int, int], ...]  # of a run
+    run: tuple[tuple[int, int], ...]
+    fall: tuple[tuple[int, int], ...]  # the first of these is the jump
     ground_attacks: tuple[tuple[tuple[int, int], ...], ...]  # a row of blows: the next follows if the last one landed
     air_attack: tuple[tuple[int, int], ...]
-    attack_land: tuple[int, int]
-    charge: tuple[int, ...]  # one per frame until the charge is full
+    windup: tuple[int, ...]  # one per frame
+    charge: tuple[int, ...]  # one per frame, over and over, from when the button is held long enough
+    filling: tuple[int, ...]  # just before the charge is full
     charged: tuple[int, ...]  # then these repeat
     release: tuple[tuple[int, int], ...]
     crouch: int
     drop: int
+    drop_frames: int  # hanging before it falls through
     hurt: int
     knocked: int
     lying: int
@@ -89,30 +87,31 @@ class Moves:
 
 
 RAITA = Moves(
-    HEROES[0], stand=0, start=14, run=(11, 12, 13, 12), jump=15, land=2,
+    HEROES[0], stand=((2, 7), (3, 7), (2, 7), (1, 7)), start=((2, 2), (14, 6)), run=((11, 8), (12, 6), (13, 8), (12, 6)),
+    fall=((15, 6), (16, 6), (17, HELD)),  # ROM 0x18269-0x18351
     ground_attacks=(((25, 5), (26, 6)), ((25, 5), (26, 6)), ((27, 2), (28, 7), (12, 4)),
                     ((12, 4), (10, 3), (29, 2), (30, 13), (12, 3))),  # ROM 0x182A8-0x182E0
-    air_attack=((35, HELD),), attack_land=(2, 3),
-    charge=(36, 36, 44) * 3 + (36, 36), charged=(46, 47, 47, 36),
+    air_attack=((35, HELD),), windup=(), charge=(36, 36, 44), filling=(44, 45, 46, 47), charged=(46, 47, 47, 36),
     release=((38, 15),),  # ROM 0x18302
-    crouch=10, drop=18, hurt=19, knocked=22, lying=23,
-    hits={25: Attack(((8, -17), (18, -17)), 60), 28: Attack(((18, -16),), 88), 30: Attack(((19, -24),), 365, True),
-          34: Attack(((24, -5),), 90, True), 35: Attack(((18, -12), (0, 0)), 100),
-          42: Attack(((18, -33), (18, -15), (18, -4)), 100, True),
+    crouch=10, drop=18, drop_frames=7, hurt=19, knocked=22, lying=23,
+    hits={26: Attack(((8, -17), (18, -17)), 60), 28: Attack(((18, -16),), 88, stop=4), 30: Attack(((19, -24),), 365, True),
+          31: Attack(((24, -5),), 90, True), 35: Attack(((18, -12), (0, 0)), 100),
+          42: Attack(((18, -33), (18, -15), (18, -4)), 100, True, 6),
           39: Attack(((20, -15),), 780, True), 40: Attack(((20, -15),), 780, True)},  # ROM 0x1816F-0x181D2, 0x1824B
-    crouch_attack=((32, 4), (34, 5), (33, 6), (10, 2)), joint=((39, 2), (40, 2)) * (RUSH_FRAMES // 4) + ((39, 2),),
+    crouch_attack=((32, 4), (31, 4), (34, 5), (33, 6), (10, 2)), joint=((39, 2), (40, 2)) * (RUSH_FRAMES // 4) + ((39, 2),),
     rise=((42, HELD),), rise_fall=((41, 4), (43, HELD)), rise_land=((33, 6), (10, 4)),
 )
 AZUKI = Moves(
-    HEROES[1], stand=0, start=13, run=(10, 11, 12, 11), jump=14, land=2,
-    ground_attacks=(((25, 3), (26, 8)), ((27, 9), (28, 5))),
-    air_attack=((35, HELD),), attack_land=(29, 5),
-    charge=(29,) * 6 + (42,) * 6 + (43,) * 2, charged=(44, 44, 36, 36),
+    HEROES[1], stand=((2, 8), (3, 12), (2, 8), (1, 8)), start=((13, 6),), run=((10, 6), (11, 6), (12, 6), (11, 6)),
+    fall=((14, 6), (15, 6), (16, HELD)),  # ROM 0x18362-0x1841B
+    ground_attacks=(((24, 2), (25, 2), (26, 7)), ((29, 4), (27, 8), (28, 5))),
+    air_attack=((35, HELD),), windup=(29,) * 6, charge=(42, 42, 42, 43, 43),
+    filling=(42, 42, 42, 43, 43), charged=(44, 44, 36, 36),
     release=((28, 6), (37, 4), (29, 30)),
-    crouch=9, drop=17, hurt=18, knocked=21, lying=22,
-    hits={25: Attack(((13, -17), (23, -17)), 40), 27: Attack(((22, -10), (23, -24)), 120 + 171, True),
+    crouch=9, drop=17, drop_frames=5, hurt=18, knocked=21, lying=22,
+    hits={26: Attack(((13, -17), (23, -17)), 40), 27: Attack(((22, -10), (23, -24)), 120 + 171, True),
           31: Attack(((21, -9),), 70, True), 35: Attack(((16, -12), (0, 0)), 110),
-          **{frame: Attack(((25, -27), (24, -15), (23, -3)), 70, True) for frame in (38, 39, 40)}},  # ROM 0x181D3-0x18236
+          **{frame: Attack(((25, -27), (24, -15), (23, -3)), 70, True, 3) for frame in (38, 39, 40)}},  # ROM 0x181D3-0x18236
     crouch_attack=((29, 7), (30, 3), (31, 3), (32, 4), (33, 5), (34, 6), (9, 4)), joint=((28, 7), (37, 3), (29, 29)),
     dash=((38, 9), (39, 9), (40, HELD)),
 )
@@ -153,10 +152,41 @@ class World:
         """Would a hero standing at x with this foot height overlap a wall?"""
         kind = self.kind
         for side in (x - HALF_WIDTH, x + HALF_WIDTH - 1):
-            for y in (feet - 1, feet - 16, feet - HEIGHT):
+            for y in (feet - 1, feet - MIDDLE, feet - HEIGHT):
                 if kind(side, y) == SOLID:
                     return True
         return False
+
+    def wall(self, x: float, feet: float, middle: int = MIDDLE) -> float | None:
+        """Where somebody who runs into a wall at x is put. Only the middle of the body bumps into walls."""
+        y = feet - middle
+        right, left = x + HALF_WIDTH - 1, x - HALF_WIDTH
+        if self.kind(right, y) == SOLID:
+            return right // 16 * 16 - HALF_WIDTH
+        if self.kind(left, y) == SOLID:
+            return left // 16 * 16 + 16 + HALF_WIDTH
+        return None
+
+    def ceiling(self, x: float, feet: float) -> float | None:
+        """The feet's height after a head has bumped against something."""
+        head = feet - HEIGHT
+        if SOLID in (self.kind(x - HALF_WIDTH, head), self.kind(x + HALF_WIDTH - 1, head)):
+            return head // 16 * 16 + 16 + HEIGHT
+        return None
+
+    def landing(self, x: float, old: float, new: float) -> float | None:
+        """Where feet coming down stop. Those already a little inside a floor or an edge are put on top of it."""
+        found = None
+        for mover in self.movers:
+            if old <= max(mover.top, mover.before) and mover.top <= new and mover.under(x):
+                found = mover.top if found is None else min(found, mover.top)
+        if self.ground:
+            floor = self.floor(x, old, new)
+            return floor if found is None or floor is not None and floor < found else found
+        if {self.kind(x - HALF_WIDTH, new), self.kind(x + HALF_WIDTH - 1, new)} & {SOLID, PLATFORM}:
+            top = new // 16 * 16
+            found = top if found is None else min(found, top)
+        return found
 
     def deep(self, x: float, feet: float) -> bool:
         """Has somebody fallen into water, thorns or a pit?"""
@@ -211,18 +241,21 @@ class Hero:
         self.speed_y = 0.0
         self.facing = 1
         self.grounded = False
-        self.frame = moves.stand
+        self.frame = moves.stand[0][0]
+        self.speed_x = 0.0
         self.hit_wall = False
         self._previous: frozenset[str] = frozenset()
         self._rise = 0
-        self._run = 0
-        self._land: tuple[int, int] | None = None  # frame, time left
+        self._run = 0  # how long, for the pictures
+        self._calm = self._air = 0  # frames of standing still, and off the ground
+        self._held = 0  # frames the attack button has been held
+        self._stop = 0  # frames left of standing still after a blow of its own
+        self._land = 0  # frames left of a hard landing
         self._attack: tuple[tuple[int, int], ...] | None = None
         self._time = 0  # since the attack or charge began
         self._combo = 0
         self._queued = False
-        self._charging = False
-        self._slide = 0  # direction
+        self._charging = self._full = False
         self._crouching = False
         self._drop = 0  # frames left hanging
         self._hurt = ""  # "", "hit", "knocked" or "down"
@@ -259,6 +292,7 @@ class Hero:
     def hit_something(self) -> None:
         """A blow landed. Those in the air and the rush are over then."""
         self._touched = True
+        self._stop = self.attack.stop if self.attack else 0
         if self._attack in (self.moves.air_attack, self.moves.joint):
             self._attack = None
 
@@ -288,7 +322,8 @@ class Hero:
         self.lost = min(CELL, self.health)
         self.health -= self.lost
         self.facing = -direction
-        self._attack, self._charging, self._land = None, False, None
+        self._attack, self._charging, self._land = None, False, 0
+        self.speed_x, self._stop = 0.0, 0
         self._crouching, self._drop, self._run = False, 0, 0
         self._hurt, self._hurt_time, self._bounced = "hit", 0, False
         self.frame = self.moves.hurt
@@ -299,22 +334,26 @@ class Hero:
         if self._hurt == "hit":
             if self._hurt_time < HURT_FRAMES:
                 return
-            self._hurt, self.speed_y, self._rise = "knocked", KNOCKBACK_Y, 0
+            self._hurt, self.speed_x, self.speed_y, self._rise = "knocked", -self.facing * KNOCKBACK_X, KNOCKBACK_Y, 0
             self.grounded = False
-        if self._hurt == "knocked" and not world.blocked(self.x - self.facing * KNOCKBACK_X, self.y):
-            self.x -= self.facing * KNOCKBACK_X
-        if not self.grounded:
-            self._move_y(world)
-            self._land = None
-            if self.grounded and self._hurt == "knocked":
-                self._hurt, self._hurt_time = "down", 0
+        if self._hurt == "knocked":
+            self._glide(world)
+            self._fall(world)
             if self.grounded and not self._bounced:
                 self._bounced, self.grounded, self.speed_y = True, False, BOUNCE_Y
-        if self._hurt == "down" and self.grounded and self._hurt_time >= DOWN_FRAMES:
+                self.speed_x /= 2
+            elif self.grounded:
+                self._hurt, self._hurt_time = "down", 0
+        elif self.speed_x:
+            self._slow_down()
+            self._glide(world)
+            self._hurt_time = 0
+        elif self._hurt_time >= LYING_FRAMES:
             self._hurt, self.safe = "", SAFE_FRAMES
-            self.frame = self.moves.stand
+            self._rest()
+            self.frame = self._pose()
             return
-        self.frame = self.moves.lying if self._hurt == "down" else self.moves.knocked
+        self.frame = self.moves.lying if self._bounced else self.moves.knocked
 
     def update(self, held: frozenset[str], world: World) -> None:
         pressed = held - self._previous
@@ -326,83 +365,93 @@ class Hero:
             self._turns = ((self._turn, self._turn_time), *self._turns[:3])
             self._turn, self._turn_time = turn, 0
         self._turn_time += 1
+        self._held = self._held + 1 if "Y" in held else 0
         if self._hurt:
             self._update_hurt(world)
             return
         self.safe = max(0, self.safe - 1)
+        if self._stop:
+            self._stop -= 1
+            self._queued |= "Y" in pressed
+            return
         if self._drop:
             self._drop -= 1
             if not self._drop:
                 self.y += DROP_DISTANCE
-                self.speed_y, self._rise = 0.0, 0
+                self.speed_y, self._rise, self._air = 0.0, 0, 0
             return
         direction = ("right" in held) - ("left" in held)
-        self._update_attack(held, "Y" in pressed)
+        if self._land:
+            self._land -= 1
+            pressed = NOTHING if self._land else pressed
+        if not self._land:
+            self._update_attack(held, pressed)
         if self._special(world):
             return
-        self._crouching = (
-            self.grounded and "down" in held and not (self._attack or self._charging or self._land)
-        )
-        if self._crouching and "B" in pressed and self._on_platform(world):
-            self.grounded, self._crouching = False, False
-            self._drop, self._run = DROP_FRAMES, 0
-            self.frame = self.moves.drop
-            return
-        busy = self.grounded and (self._attack or self._charging or self._land or self._crouching)
-        if direction and not self._attack and not self._charging:
-            self.facing = direction
-        if self.grounded and "B" in pressed and not (self._attack or self._charging or self._crouching):
-            self.grounded = False
-            self._land = None
-            self._rise = JUMP_RISE_FRAMES
-            self.speed_y = -JUMP_SPEED
-            busy = False
-        if self.grounded and self._attack and self._slide:
-            target = self.x + self._slide * SLIDE_SPEED
-            if not world.blocked(target, self.y):
-                self.x = target
+        free = not (self._attack or self._charging or self._land)
+        self._crouching = self.grounded and "down" in held and free
+        if self.grounded and "B" in pressed and free:
+            if self._crouching and self._on_platform(world):
+                self.grounded, self._crouching = False, False
+                self._rest()
+                self._drop = self.moves.drop_frames
+                self.frame = self.moves.drop
+                return
+            self._leap()
         if self._rise and "B" not in held and not self.full_jumps:  # let go: it slows down from here on
             self._rise = 0
-        self._move_x(0 if busy else direction, world)
-        self._move_y(world)
+        self._steer(direction)
+        self._glide(world)
+        self._fall(world)
         self.frame = self._pose()
 
-    def _update_attack(self, held: frozenset[str], pressed: bool) -> None:
-        moves = self.moves
+    def _leap(self) -> None:
+        self.grounded = self._crouching = False
+        self._rise, self.speed_y, self._air = JUMP_RISE_FRAMES + 1, -JUMP_SPEED, 0
+
+    def _rest(self) -> None:
+        self.speed_x, self._run, self._calm = 0.0, 0, 0
+
+    def _update_attack(self, held: frozenset[str], pressed: frozenset[str]) -> None:
+        moves, again = self.moves, "Y" in pressed
         if self._charging:
             self._time += 1
             if "Y" not in held:
-                full = self._time > len(moves.charge) or self.loaded
+                full = self._full or self.loaded
                 self._charging = False
                 self._attack, self._time = (moves.release, 0) if full else (None, 0)
                 if full and self.loaded:
                     self._attack, self.loaded = moves.joint, 0
                     self.swing += 1
-                self._slide = 0
+            self._full = self.charged
             return
         if self._attack:
             self._time += 1
-            self._queued |= pressed
-            if pressed and not self.grounded and self._attack is moves.air_attack:
+            self._queued |= again
+            if again and not self.grounded and self._attack is moves.air_attack:
                 self._dash(held)
             self.shot_ready = self._attack is moves.release and self._time == SHOT_DELAY
-            if self._time < sum(time for _, time in self._attack):
-                return
-            combo = self.grounded and self._queued and self._attack in moves.ground_attacks
-            can_charge = self.grounded and "Y" in held and self._attack in moves.ground_attacks
-            self._attack = None
-            if combo:
+            row = moves.ground_attacks
+            # Once a blow is struck the next one or a jump may cut it short, but the last of a row runs to its end.
+            struck = self._attack in row[: max(1, len(row) - 1)] and self._time >= sum(
+                time for _, time in self._attack[: next(n for n, (frame, _) in enumerate(self._attack) if frame in moves.hits)]
+            ) + 1
+            if struck and self._queued:
+                self._attack = None
                 if self._touched:
-                    self._combo = (self._combo + 1) % len(moves.ground_attacks)
+                    self._combo = (self._combo + 1) % len(row)
                 elif self._combo > 1:
                     self._combo = 0
-                self._begin(moves.ground_attacks[self._combo])
-            elif can_charge and moves.charge:
-                self._charging, self._time = True, 0
-                self.loaded = LOADED_CHARGING if self.loaded else 0
-        elif pressed:
+                self._begin(row[self._combo])
+            elif struck and {"B", "down"} & (pressed | held & {"down"}):
+                self._attack = None
+            elif self._time >= sum(time for _, time in self._attack):
+                self._attack = None
+                self._rest()
+            else:
+                return
+        elif again:
             self._combo = 0
-            self._land = None
             if not self.grounded:
                 self._begin(moves.air_attack)
             elif moves.rise and self._turned():
@@ -410,9 +459,16 @@ class Hero:
                 self.grounded, self._rise, self.speed_y, self._pushed = False, 0, RISE_Y, self.facing
             elif "down" in held:
                 self._begin(moves.crouch_attack)
-                self._slide = 0
+                self._rest()
             else:
                 self._begin(moves.ground_attacks[0])
+        if not self._attack and self.grounded and self._held >= CHARGE_AFTER and "down" not in held and moves.charge:
+            self._charging, self._time = True, 0
+            self.loaded = LOADED_CHARGING if self.loaded else 0
+
+    @property
+    def charged(self) -> bool:
+        return self._charging and self._held >= CHARGED_AFTER + len(self.moves.filling)
 
     def _dash(self, held: frozenset[str]) -> None:
         way = ("right" in held) - ("left" in held)
@@ -422,62 +478,76 @@ class Hero:
 
     def _begin(self, attack: tuple[tuple[int, int], ...]) -> None:
         self._attack, self._time, self._queued, self._touched = attack, 0, False, False
-        self._slide = self.facing if self.grounded and self._run else 0
+        if self.grounded and self.moves is AZUKI:
+            self.speed_x = 0.0
         self.swing += 1
 
-    def _move_x(self, direction: int, world: World) -> None:
-        self.hit_wall = False
-        if not direction:
+    def _slow_down(self) -> None:
+        self.speed_x = max(0.0, abs(self.speed_x) - SLOWING) * (1 if self.speed_x > 0 else -1)
+
+    def _steer(self, direction: int) -> None:
+        """Speed sideways. In the air it is kept when nothing is pressed, and cannot be changed while kicking."""
+        if self.grounded and (self._attack or self._charging or self._crouching):
+            self._slow_down()
+            self._run = self._calm = 0
+            if direction and (self._charging or self._crouching):
+                self.facing = direction
+        elif self._attack or self._land:
+            pass
+        elif direction:
+            if self.grounded and (not self._run or direction != self.facing):
+                self._rest()
+            self.facing = direction
+            self._run += 1
+            self.speed_x = max(-RUN_SPEED, min(RUN_SPEED, self.speed_x + direction * STEER))
+        elif self.grounded:
+            calm = self._calm
+            self._rest()
+            self._calm = calm + 1
+        else:
             self._run = 0
-            return
-        slow = self.grounded and self._run < START_FRAMES
-        self._run += 1
-        target = self.x + direction * (START_SPEED if slow else RUN_SPEED)
-        if world.blocked(target, self.y):
-            self.hit_wall = True
-            edge = target + direction * HALF_WIDTH
-            wall = (edge // 16) * 16 if direction > 0 else (edge // 16 + 1) * 16
-            snapped = wall - direction * HALF_WIDTH
-            if (snapped - self.x) * direction <= 0 or world.blocked(snapped, self.y):
-                return
-            target = snapped
-        self.x = target
+
+    def _glide(self, world: World) -> None:
+        self.x += self.speed_x
+        wall = world.wall(self.x, self.y, 8 if self.low else MIDDLE)
+        self.hit_wall = wall is not None
+        if wall is not None:
+            self.x, self.speed_x = float(wall), 0.0
 
     def _on_platform(self, world: World) -> bool:
         """Standing only on something that can be dropped through?"""
         kinds = {world.kind(side, self.y) for side in (self.x - HALF_WIDTH, self.x + HALF_WIDTH - 1)}
         return PLATFORM in kinds and SOLID not in kinds
 
-    def _move_y(self, world: World) -> None:
+    def _fall(self, world: World) -> None:
         if self.grounded:
-            if self._land:
-                frame, left = self._land
-                self._land = (frame, left - 1) if left > 1 else None
-            if world.floor(self.x, self.y, self.y) is not None:
+            if world.landing(self.x, self.y, self.y) is not None:
                 return
-            self.grounded, self.speed_y, self._rise = False, 0.0, 0
-        if self._rise:
-            self._rise -= 1
-        else:
-            self.speed_y = min(MAX_FALL, self.speed_y + GRAVITY)
-        old, new = self.y, self.y + self.speed_y
+            self.grounded, self.speed_y, self._rise, self._air = False, 0.0, 0, 0
+        self._air += 1
+        if self._rise:  # the button is still held
+            self._rise, self.speed_y = self._rise - 1, -JUMP_SPEED
+        self.speed_y = min(MAX_FALL, self.speed_y + GRAVITY)
+        old, self.y = self.y, self.y + self.speed_y
         if self.speed_y < 0:
-            if world.blocked(self.x, new):  # bumped a ceiling: PLACEHOLDER response
-                self.speed_y, self._rise = 0.0, 0
-            else:
-                self.y = new
+            below = world.ceiling(self.x, self.y)
+            if below is not None:
+                self.y, self.speed_y = float(below), 0.0
             return
-        floor = world.floor(self.x, old, new)
+        floor = world.landing(self.x, old, self.y)
         if floor is None:
-            self.y = new
             return
-        self.y, self.speed_y, self.grounded = float(floor), 0.0, True
-        self._land = self.moves.attack_land if self._attack else (self.moves.land, LAND_FRAMES)
+        hard = self.speed_y >= HARD_LANDING
+        self.y, self.speed_y, self.grounded, self._rise = float(floor), 0.0, True, 0
+        if self._hurt:
+            return
         rose = self._attack and self._attack in (self.moves.rise, self.moves.rise_fall)
-        self._attack, self._run, self._dashed = None, 0, False
+        self._attack, self._dashed = None, False
+        self._rest()
         if rose:
-            self._land = None
-            self._attack, self._time, self._slide = self.moves.rise_land, 0, 0
+            self._attack, self._time = self.moves.rise_land, 0
+        elif hard:
+            self._land = LAND_FRAMES
 
     def _special(self, world: World) -> bool:
         """The moves that go their own way, whatever is held."""
@@ -486,39 +556,51 @@ class Hero:
             return False
         if attack is moves.joint:
             self.beam_ready = moves is AZUKI and self._time % BEAM_EVERY == 0
-            step = RUSH_X * self.facing if moves is RAITA else -float(self.facing) if self.beam_ready else 0.0
+            self.speed_x = RUSH_X * self.facing if moves is RAITA else -float(self.facing) if self.beam_ready else 0.0
         else:
-            step = self._pushed * (DASH_X if attack is moves.dash else RISE_X)
-        if step and not world.blocked(self.x + step, self.y):
-            self.x += step
-        elif step and attack is moves.joint and moves is RAITA:
-            self._attack = None
-        if attack is not moves.joint:
-            self._move_y(world)
+            self.speed_x = self._pushed * (DASH_X if attack is moves.dash else RISE_X)
+        self._glide(world)
+        if attack is moves.joint:
+            self.speed_x = 0.0
+            if self.hit_wall and moves is RAITA:
+                self._attack = None
+        else:
+            self._fall(world)
             if self._attack is moves.rise and self.speed_y >= 0:
                 self._attack, self._time = moves.rise_fall, 0
         self.frame = self._pose()
         return True
 
+    @staticmethod
+    def _shown(row: tuple[tuple[int, int], ...], time: int) -> int:
+        for frame, duration in row:
+            if time < duration:
+                return frame
+            time -= duration
+        return row[-1][0]
+
+    @classmethod
+    def _repeated(cls, row: tuple[tuple[int, int], ...], time: int) -> int:
+        return cls._shown(row, time % sum(duration for _, duration in row))
+
     def _pose(self) -> int:
         moves = self.moves
         if self._charging:
-            time = self._time - len(moves.charge)
-            return moves.charge[time] if time < 0 else moves.charged[time % len(moves.charged)]
+            time = self._held - CHARGED_AFTER
+            if time < 0:
+                since = self._time - len(moves.windup)
+                return moves.windup[since] if since < 0 else moves.charge[since % len(moves.charge)]
+            time -= len(moves.filling)
+            return moves.filling[time] if time < 0 else moves.charged[time % len(moves.charged)]
         if self._attack:
-            time = self._time
-            for frame, duration in self._attack:
-                if time < duration:
-                    return frame
-                time -= duration
+            return self._shown(self._attack, self._time)
         if not self.grounded:
-            return moves.jump
-        if self._land:
-            return self._land[0]
-        if self._crouching:
+            return moves.fall[0][0] if self.speed_y < 0 else self._shown(moves.fall, max(0, int(self.speed_y / GRAVITY) - 1))
+        if self._land or self._crouching:
             return moves.crouch
         if not self._run:
-            return moves.stand
-        if self._run <= START_FRAMES:
-            return moves.start
-        return moves.run[(self._run - START_FRAMES - 1) // RUN_POSE_FRAMES % len(moves.run)]
+            return self._repeated(moves.stand, self._calm)
+        begun = sum(duration for _, duration in moves.start)
+        if self._run <= begun:
+            return self._shown(moves.start, self._run - 1)
+        return self._repeated(moves.run, self._run - begun - 1)

@@ -7,7 +7,7 @@ from __future__ import annotations
 import copy
 import heapq
 
-from .hero import START_FRAMES, Hero, World
+from .hero import Hero, World
 
 EXIT = 0x20  # collision value of the strip that ends an area
 LONGEST_MOVE = 240  # frames
@@ -21,15 +21,18 @@ RIGHT, LEFT = frozenset({"right"}), frozenset({"left"})
 NOTHING: frozenset[str] = frozenset()
 
 
+BRAKE = 6  # frames of steering back that stop a hero in the air
+
+
 def _moves():
     """Each move is a list of button sets, held one frame each; the last stays until landing."""
-    for way in (RIGHT, LEFT):
+    for way, back in ((RIGHT, LEFT), (LEFT, RIGHT)):
         yield [way] * 8
         yield [way | {"B"}, way]
         for wait in (12, 24):  # straight up, then sideways: for getting round a ledge
             yield [frozenset({"B"})] + [NOTHING] * wait + [way]
         for push in (10, 22):  # a short hop
-            yield [way | {"B"}] + [way] * push + [NOTHING]
+            yield [way | {"B"}] + [way] * push + [back] * BRAKE + [NOTHING]
     yield [frozenset({"down"}), frozenset({"down", "B"}), NOTHING]
 
 
@@ -71,12 +74,13 @@ class Planner:
         if not self.steps:
             if not hero.grounded or hero._hurt or hero._attack or hero._charging or hero._land:
                 self._search_so_far = None
+                self._tries = 0 if hero._hurt else self._tries  # or it would be struck at the same moment every time
                 return None
             if self.shaft:
                 if hero.y > self.shaft[1]:
                     return self._cross(hero, *self.shaft)
                 self.shaft = self._search_so_far = None
-            crossing = next((c for c in self.crossings if c[1] - 8 >= hero.x or c[1] > hero.x - 24 and hero.y > c[2]), None)
+            crossing = next((c for c in self.crossings if c[1] - 8 >= hero.x or c[1] > hero.x - 60 and hero.y > c[2]), None)
             if crossing and (hero.x >= crossing[0] - RUN_UP or self.live.riding(hero.x, hero.y)):
                 return self._cross(hero, *crossing[1:])
             goal = self._out
@@ -93,7 +97,7 @@ class Planner:
                         self.world.posts = set()
                         self._known = {}
                     elif not found:
-                        lift = next((m for m in self.live.movers if m.span[0] - 24 < hero.x < m.span[1] + 24), None)
+                        lift = next((m for m in self.live.movers if m.span[0] - 60 < hero.x < m.span[1] + 60), None)
                         self.shaft = lift and (lift.span[1], hero.y - 48)
                     break
         if not self.steps:
@@ -180,7 +184,7 @@ class Planner:
 
     @staticmethod
     def _state(hero: Hero):
-        return int(hero.x) // 4, hero.y, hero.facing, hero._run > 0
+        return int(hero.x) // 6, hero.y, hero.facing, hero.speed_x != 0
 
     def _search(self, hero: Hero, goal=at_exit):
         """Yields None until the search is over, then the steps ([] if there is no way)."""
@@ -199,13 +203,12 @@ class Planner:
                 yield path
                 return
             seen = len(self._known)
-            for steps, after in self._leads(who):
-                new = self._state(after)
+            for steps, after, new, toll in self._leads(who):
                 if new in came:
                     continue
                 came[new] = state, steps
                 count += 1
-                total = cost + len(steps) + (PLATE_TOLL if any(self._on_plate(*at) for _, at in steps) else 0)
+                total = cost + len(steps) + toll
                 # Running covers 2 pixels a frame; being nearer to the exit matters most.
                 far = after.x if self.leftward else self.world.width - after.x
                 guess = far / 2 * 1.5
@@ -217,9 +220,12 @@ class Planner:
 
     def _leads(self, who: Hero):
         # Everything that decides where a move ends, so replayed moves match exactly.
-        key = who.x, who.y, who.facing, min(who._run, START_FRAMES), "B" in who._previous, who._land
+        key = who.x, who.y, who.facing, who.speed_x, who._run > 0, "B" in who._previous, who._land
         if key not in self._known:
-            self._known[key] = [lead for lead in (self._try(who, move) for move in MOVES) if lead]
+            self._known[key] = [
+                (steps, after, self._state(after), PLATE_TOLL if any(self._on_plate(*at) for _, at in steps) else 0)
+                for steps, after in filter(None, (self._try(who, move) for move in MOVES))
+            ]
         return self._known[key]
 
     def _try(self, who: Hero, move, world: World | None = None):

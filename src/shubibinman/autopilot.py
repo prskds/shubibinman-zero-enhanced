@@ -9,7 +9,15 @@ CHARGE_FRAMES = 40  # long enough for a full charge
 CHARGE_PAUSE = 200
 LOOK_AHEAD, SHY = 45, 20  # frames; how near something flying may come
 PATIENCE = 200  # frames that it dodges on one spot
-CLOSE = 20  # distance to the enemy's edge at which to throw punches
+CLOSE = 16  # distance to the enemy's edge at which to throw punches
+ANGRY_AFTER = 4
+FLEE_FRAMES = 50  # out of a corner, after having been knocked down in it twice
+
+
+def middle(enemy, hero: Hero) -> float:
+    """Where to aim: some machines are far wider on one side of their place than on the other."""
+    left, _, width, _ = min(boxes_of(enemy), key=lambda box: abs(box[0] + box[2] / 2 - hero.x))
+    return left + width / 2
 
 
 class Fighter:
@@ -34,7 +42,7 @@ class Fighter:
         if not targets:
             return None
         nearest = min(targets, key=lambda e: abs(e.x - hero.x))
-        gap = nearest.x - hero.x
+        gap = middle(nearest, hero) - hero.x
         away = abs(aside(hero, nearest))
         if away < 170 and gap * hero.facing < 0:
             return NOTHING if hero._attack else frozenset({"right" if gap > 0 else "left"})
@@ -56,6 +64,8 @@ class Leader:
         self.boarding = None  # the rocket it is jumping onto
         self._walking = False
         self._knocks, self._down, self._wait = 0, False, 0
+        self._flee, self._way = 0, 1
+        self._fell_at, self._falls = 0.0, 0  # how often it was knocked down about here
         self._stayed_at, self._stayed = 0.0, 0
 
     @staticmethod
@@ -87,7 +97,13 @@ class Leader:
             self._down = True
         elif self._down:  # sets off again after a different time each time, so as not to run into the same shot
             self._down, self._knocks = False, self._knocks + 1
+            near = abs(hero.x - self._fell_at) < 150
+            self._falls = self._falls + 1 if near else 1
+            self._fell_at = self._fell_at if near else hero.x
             self._wait = self._knocks * 17 % 60
+            corner = next((way for way in (-1, 1) if self.live.wall(hero.x + way * 24, hero.y) is not None), 0)
+            if corner and self._knocks % 2 == 0:
+                self._flee, self._way = FLEE_FRAMES, -corner
         self._wait = max(0, self._wait - 1)
         self._stayed += 1
         if abs(hero.x - self._stayed_at) > 48 or self._stayed > PATIENCE + 60:
@@ -106,7 +122,19 @@ class Leader:
         fight = None if busy or self.planner and self.live.riding(hero.x, hero.y) else self.fighter.buttons(hero, enemies)
         if fight is not None:
             return fight
+        if self._falls >= ANGRY_AFTER and self._stayed <= PATIENCE and not hero._hurt and self.planner and not busy:  # tries it from the air
+            near = [e for e in enemies if e.solid and abs(aside(hero, e)) < 90 and abs(e.y - hero.y) < 70]
+            if near:
+                target = min(near, key=lambda e: abs(e.x - hero.x))
+                way = "right" if target.x > hero.x else "left"
+                if hero.grounded:
+                    return frozenset({way, "B"} if "B" not in hero._previous and abs(aside(hero, target)) < 60 else {way})
+                strike = abs(aside(hero, target)) < 18 and hero.speed_y > -2 and "Y" not in hero._previous
+                return frozenset({way, "Y"} if strike else {way, "B"})
         if self.planner is None:
+            if self._flee:
+                self._flee -= 1
+                return frozenset({"right" if self._way > 0 else "left"})
             return self._to_boss(hero, [e for e in enemies if e.solid])
         if self._wait and self._stayed <= PATIENCE and hero.grounded and not self.live.movers:
             return NOTHING
@@ -177,9 +205,10 @@ class Leader:
 
 def flight(height: float) -> int:
     """Frames from jumping until the feet are this high again on the way down."""
-    y, speed, frames = JUMP_SPEED * JUMP_RISE_FRAMES, 0.0, JUMP_RISE_FRAMES
-    while speed < 0 or y > height or frames == JUMP_RISE_FRAMES:
-        speed = speed + GRAVITY if frames > JUMP_RISE_FRAMES else GRAVITY - JUMP_SPEED
+    speed, frames = GRAVITY - JUMP_SPEED, JUMP_RISE_FRAMES + 1
+    y = -speed * frames
+    while speed < 0 or y > height:
+        speed += GRAVITY
         y, frames = y - speed, frames + 1
     return frames
 

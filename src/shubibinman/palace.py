@@ -1,7 +1,6 @@
 """The enemies, traps and boss of level 5: the palace.
 
 How they look and what they do is from the longplay in docs/findings.md, 1468-1801 s.
-Values marked PLACEHOLDER have not been measured.
 """
 from __future__ import annotations
 
@@ -194,7 +193,7 @@ KINDS["hover"], KINDS["hover lift"] = Hover, HoverLift
 class Meke(BossBase):
     """A machine with a man's face, high up on the wall. The way up is on its own rockets (ROM 0x17340-0x17800)."""
 
-    name, painter, bar_width = "MEKE", "palace", 203
+    name, painter, bar_width = "MEKE", "palace", 200
     full, WEAK_AT = 2400, (1800, 1200, 600)  # ROM 0x17369; it loses a part of its armour at each
     half, box, pushes = 24, (-24, 48, -24, 48), False
     GATES = (256, 304, 320, 288)

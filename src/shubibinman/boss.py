@@ -10,12 +10,13 @@ from .blocks import read_block
 from .hero import MAX_FALL, World
 from .pieces import Limbs, Movements, figure
 from .rom import load
-from .tiles import decode_palette
+from .tiles import decode_color, decode_palette
 
 NAME = "YUNOHE"
 BLOCK, POSES = 21, 22
 PALETTE, GLOW_PALETTE = 0x2AD67, 0x2AD87
 FIGURES = 0x2AC7A
+RED_STEPS = 0x2ADA7
 SMALL, SMALL_TOO, BIG, MIDDLE, FACE, BODY = 0x04, 0x08, 0x00, 0x0C, 0x10, 0x14
 KINDS = {0: BIG, 2: SMALL, 4: SMALL, 6: SMALL, 8: FACE, 10: MIDDLE}  # of each limb; two arms, two legs
 PARTS = {limb + part: kind for limb in (0x00, 0x20, 0x40, 0x60) for part, kind in KINDS.items()}
@@ -37,14 +38,13 @@ WALK_SPEED, NEAR, GRAVITY = 2.0, 60, 0.125
 PUSHED = 3  # pixels, by every blow
 FLASH_FRAMES = 9
 DYING_FRAMES, BALL_FRAMES, BALL_BOUNCE = 50, 20, -3.0
-BAR_FRAMES = 75  # the life bar fills up as it arrives
 
 
 class Boss:
     half, tall = 16, 64
     striking = False
     white = False
-    is_boss, name, painter, bar_width = True, NAME, "boss", 83
+    is_boss, name, painter, bar_width = True, NAME, "boss", 80
     fist = None
 
     def __init__(self, x: float = ENTRY_X, y: float = 128) -> None:
@@ -78,7 +78,7 @@ class Boss:
     @property
     def bar(self) -> float:
         """How full the life bar looks, 0 to 1."""
-        return min(self.health / HEALTH, self.age / BAR_FRAMES)
+        return min(self.health / HEALTH, self.age / self.bar_width)
 
     @property
     def glowing(self) -> int | None:
@@ -209,16 +209,18 @@ class BossPainter:
     def __init__(self, data: bytes) -> None:
         tiles = read_block(data, BLOCK)
         normal, glow = decode_palette(data, PALETTE), decode_palette(data, GLOW_PALETTE)
-        # PLACEHOLDER: the exact red it flashes was not found
-        red = [(min(255, r * 3 // 4 + 20), g * 2 // 5, b // 2) for r, g, b in normal]
+        shades = []  # a blow turns it red, and it fades back in five steps: ROM 0x24EA5-0x24EC8
+        for step in range(5):
+            at = 0x20000 + int.from_bytes(data[RED_STEPS + 2 * step :][:2], "little")
+            shades.append(normal[:1] + [decode_color(int.from_bytes(data[at + 2 * i :][:2], "little")) for i in range(6)] + normal[7:])
         self.pictures = {
-            (kind, flash): figure(data, FIGURES + kind, tiles, glow if kind in GLOW else colors)
-            for flash, colors in ((False, normal), (True, red))
+            (kind, step): figure(data, FIGURES + kind, tiles, glow if kind in GLOW else colors)
+            for step, colors in enumerate(shades)
             for kind in {*PARTS.values(), *GLOW}
         }
 
     def draw(self, screen: pygame.Surface, boss: Boss, left: int, top: int) -> None:
-        flash = boss.flash % 4 > 1
+        step = min(4, (boss.flash + 1) // 2)
         for kind, x, y in boss.balls():
-            picture, (across, down) = self.pictures[kind, flash]
+            picture, (across, down) = self.pictures[kind, step]
             screen.blit(picture, (int(x) - left - across, int(y) - top - down))

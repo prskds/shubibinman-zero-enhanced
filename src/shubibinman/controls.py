@@ -11,6 +11,7 @@ KEYS = {
 }
 SECOND_KEYS = {
     pygame.K_j: "left", pygame.K_l: "right", pygame.K_i: "up", pygame.K_k: "down", pygame.K_n: "B", pygame.K_b: "Y",
+    pygame.K_u: "start",
 }
 # Xbox layout: A jumps and X attacks, where B and Y sit on the console's pad.
 PAD_BUTTONS = {0: "B", 1: "A", 2: "Y", 3: "X", 4: "L", 5: "R", 6: "select", 7: "start"}
@@ -33,7 +34,7 @@ class Controls:
             self.tapped.add(KEYS[event.key])
         elif event.type == pygame.KEYDOWN and event.key in SECOND_KEYS:
             self.keys.add(event.key)
-            if self.two:
+            if self.two or SECOND_KEYS[event.key] == "start":
                 self.second_tapped.add(SECOND_KEYS[event.key])
         elif event.type == pygame.KEYUP:
             self.keys.discard(event.key)
@@ -45,7 +46,9 @@ class Controls:
         elif event.type == pygame.JOYDEVICEREMOVED:
             self.pads.pop(event.instance_id, None)
         elif event.type == pygame.JOYBUTTONDOWN and event.button in PAD_BUTTONS:
-            mine = self.second_tapped if self.two and event.instance_id == self.second_pad() else self.tapped
+            second = event.instance_id == self.second_pad() and (
+                self.two or len(self.pads) > 1 and PAD_BUTTONS[event.button] == "start")  # wants to join
+            mine = self.second_tapped if second else self.tapped
             mine.add(PAD_BUTTONS[event.button])
 
     def frame(self) -> frozenset[str]:
@@ -57,7 +60,8 @@ class Controls:
 
     def second(self) -> frozenset[str]:
         """The second player's buttons for one game frame."""
-        held = {SECOND_KEYS[key] for key in self.keys if key in SECOND_KEYS} | self.second_tapped if self.two else set()
+        held = {SECOND_KEYS[key] for key in self.keys if key in SECOND_KEYS} if self.two else set()
+        held |= self.second_tapped
         self.second_tapped = set()
         if self.two and self.second_pad() is not None:
             held |= self._pad(self.pads[self.second_pad()])
